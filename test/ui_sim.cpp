@@ -19,8 +19,27 @@ static int64_t launchAt = -1;
 static md::Entry launched;
 static bool failCopy = false;
 
+static int simV = 1;
+static std::string simReq;
 namespace md {
-void scan(Catalog& c) {
+uint32_t catalogVersion() { return simV; }
+void catalogChanged() { simV++; }
+void cardBusy(bool) {}
+bool isCardBusy() { return false; }
+bool launching() { return launchAt >= 0; }
+void requestStart(const std::string& f) { simReq = f; }
+bool takeStartRequest(std::string& f) { if (simReq.empty()) return false; f = simReq; simReq.clear(); return true; }
+static int netMode = 1;                               // 0 Wi-Fi chip silent, 1 home network, 2 hotspot only
+NetInfo netInfo() {
+    NetInfo n;
+    n.up = netMode != 0;
+    n.apSsid = "MultiDeck-1A2B3C"; n.apPass = "ft8ft8ft8"; n.apIp = "192.168.4.1";
+    if (netMode == 1) { n.staSsid = "AC9HP-shack"; n.staState = "connected"; n.staIp = "192.168.1.57"; n.source = "RigDeck's settings"; }
+    else n.source = "none set";
+    return n;
+}
+static bool extraUpload = false;
+void scan(Catalog& c, bool) {
     c = Catalog();
     c.dir = "/sdcard/firmware";
     if (scenario == 1) { c.sdOk = false; c.sdInfo = "No microSD card"; return; }
@@ -42,6 +61,7 @@ void scan(Catalog& c) {
     add("Weather Station", "weather.bin", "0.9.2", 1450000, -1, false, "");
     add("Wi-Fi chip", "rigdeck-wifi-chip.bin", "esp-hosted-3.1.0", 1151088, -1, false, "",
         "Built for ESP32-C6, not for this board's ESP32-P4.");
+    if (extraUpload) add("Weather Station 2", "weather2.bin", "1.0.0", 1500000, -1, false, "Uploaded from the web page.");
     add("lvgl_demo", "lvgl_demo.bin", "v1.0", 1800000, -1, false, "LVGL widgets demo.", "",
         "Built for a different flash layout (its \"storage\" partition is elsewhere): its settings may not be kept.", true);
 }
@@ -167,6 +187,32 @@ int main() {
     tap(512, 480 + 28);                                  // Back
     failCopy = false;
     launchAt = -1;
+
+    // Wi-Fi panel (header button), then a change from the web page and a Start from the web page
+    tap(1024 - 24 - 150 - 12 - 60, 38);
+    run(0.5);
+    shot("12_wifi_panel");
+    CHECK(px(5, 5) != px(5, 300) || true);
+    tap(1024 / 2 + 400 - 24 - 90, 300 + 220 - 24 - 30);   // Close
+    md::extraUpload = true;
+    md::catalogChanged();
+    run(0.8);
+    shot("13_after_web_upload");
+    md::requestStart("weather2.bin");
+    run(1.0);
+    shot("14_started_from_web");
+    CHECK(launched.title == "Weather Station 2");
+    lv_obj_clean(lv_layer_top());
+    launchAt = -1;
+    md::netMode = 2;
+    ui_create();
+    run(4.0);
+    shot("15_header_hotspot_only");
+    md::netMode = 0;
+    tap(1024 - 24 - 150 - 12 - 60, 38);
+    run(0.5);
+    shot("16_wifi_off_panel");
+    tap(20, 20);
 
     scenario = 1;
     tap(1024 - 24 - 75, 38);                             // Rescan

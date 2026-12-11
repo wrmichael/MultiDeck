@@ -5,3 +5,10 @@ dependencies:
     version: "==3.0.1"
   lvgl/lvgl:
     version: "==9.5.0"
+  # Wi-Fi: the ESP32-P4 has no radio; it runs on the board's ESP32-C6 over SDIO (esp_hosted), as in RigDeck.
+  # esp_hosted is RigDeck's patched 3.1.0 in components/ (for the C6 firmware these boards ship with);
+  # esp_wifi_remote at the version RigDeck runs with it.
+  espressif/esp_wifi_remote:
+    version: "==1.6.5"
+  espressif/esp_hosted:
+    version: "*"

@@ -33,6 +33,7 @@ try {
 } finally { Pop-Location }
 
 New-Item -ItemType Directory -Force -Path docs\firmware | Out-Null
+Copy-Item -Force main\web\fwcheck.js docs\fwcheck.js   # the file check, shared with the board's own page
 Copy-Item -Force "build\$out" docs\firmware\multideck.bin
 if (-not (Test-Path build\ota_data_initial.bin)) { throw "build\ota_data_initial.bin is missing" }
 Copy-Item -Force build\ota_data_initial.bin docs\firmware\otadata.bin

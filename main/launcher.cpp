@@ -9,6 +9,7 @@
 #include "fwimage.h"
 #include "sdcard.h"
 #include <algorithm>
+#include <atomic>
 #include <cctype>
 #include <cstdio>
 #include <cstring>
@@ -38,6 +39,23 @@ namespace md {
 static std::mutex s_mx;
 static Progress s_prog;
 static bool s_busy = false;
+static std::atomic<uint32_t> s_version{1};
+static std::atomic<int> s_cardBusy{0};
+static std::string s_startReq;
+
+uint32_t catalogVersion() { return s_version.load(); }
+void catalogChanged() { s_version++; }
+void cardBusy(bool b) { s_cardBusy += b ? 1 : -1; }
+bool isCardBusy() { return s_cardBusy.load() > 0; }
+bool launching() { std::lock_guard<std::mutex> l(s_mx); return s_busy; }
+void requestStart(const std::string& f) { std::lock_guard<std::mutex> l(s_mx); s_startReq = f; }
+bool takeStartRequest(std::string& f) {
+    std::lock_guard<std::mutex> l(s_mx);
+    if (s_startReq.empty()) return false;
+    f.swap(s_startReq);
+    s_startReq.clear();
+    return true;
+}
 
 static void setProgress(Progress::Phase ph, int pct, const std::string& msg) {
     std::lock_guard<std::mutex> l(s_mx);
@@ -183,22 +201,39 @@ static void checkEntry(Entry& e, const fwi_info_t& fi) {
     }
 }
 
-void scan(Catalog& out) {
-    out = Catalog();
-    out.dir = CONFIG_MULTIDECK_FW_DIR;
+// The slots only change by a copy from here (which restarts) or by a firmware run from them (after which
+// MultiDeck starts afresh), so they are hashed once per start.
+static SlotInfo s_slots[2];
+static bool s_slotsRead = false;
+static std::mutex s_slotMx;
+
+void scan(Catalog& outParam, bool remount) {
+    Catalog c;
+    c.dir = CONFIG_MULTIDECK_FW_DIR;
     char info[64];
-    out.sdOk = sdcard_mount(info, sizeof info);
-    out.sdInfo = info;
+    if (remount && !isCardBusy()) c.sdOk = sdcard_mount(info, sizeof info);
+    else c.sdOk = sdcard_mounted(info, sizeof info);
+    c.sdInfo = info;
+    sdcard_space(&c.sdTotal, &c.sdFree);
 
     SlotInfo slots[2];
-    for (int i = 0; i < 2; i++) {
-        const esp_partition_t* p = slotPart(i);
-        uint8_t sha[32];
-        if (p && esp_ota_get_partition_description(p, &slots[i].desc) == ESP_OK && esp_partition_get_sha256(p, sha) == ESP_OK) {
-            slots[i].valid = true;
-            slots[i].sha = hex(sha, 32);
+    {
+        std::lock_guard<std::mutex> l(s_slotMx);
+        if (!s_slotsRead) {
+            for (int i = 0; i < 2; i++) {
+                const esp_partition_t* p = slotPart(i);
+                uint8_t sha[32];
+                if (p && esp_ota_get_partition_description(p, &s_slots[i].desc) == ESP_OK && esp_partition_get_sha256(p, sha) == ESP_OK) {
+                    s_slots[i].valid = true;
+                    s_slots[i].sha = hex(sha, 32);
+                }
+            }
+            s_slotsRead = true;
         }
+        slots[0] = s_slots[0];
+        slots[1] = s_slots[1];
     }
+    Catalog& out = c;
     std::string last = nvsGetStr("last");
     bool inSlot[2] = {false, false};
 
@@ -269,6 +304,7 @@ void scan(Catalog& out) {
         out.entries.push_back(e);
     }
     ESP_LOGI(TAG, "%s: %d firmware listed (card: %s)", out.dir.c_str(), (int)out.entries.size(), out.sdInfo.c_str());
+    outParam = std::move(c);
 }
 
 // ---- launch ---------------------------------------------------------------------------------------
@@ -289,6 +325,11 @@ static void startSlot(int slot, const std::string& sha, const std::string& title
 
 static bool copyToSlot(const Entry& en, int slot) {
     const esp_partition_t* part = slotPart(slot);
+    {
+        std::lock_guard<std::mutex> l(s_slotMx);
+        s_slotsRead = false;                            // this slot is about to change: hash again next time
+        s_slots[slot] = SlotInfo();
+    }
     FILE* f = fopen(en.path.c_str(), "rb");
     if (!f) { setProgress(Progress::Failed, 0, "Could not open " + en.file + " on the card."); return false; }
     const size_t BUF = 32 * 1024;

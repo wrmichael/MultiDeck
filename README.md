@@ -15,7 +15,9 @@ factory partition and:
 - keeps the **last two firmware started** on the board: starting one of those again takes no copying, and
   works without the card;
 - comes back when you **tap RESET, then press and hold BOOT** (no PC needed), or when a firmware calls
-  `multideck_return()`.
+  `multideck_return()`;
+- has a **web page over Wi-Fi** for putting firmware on the card from a phone or computer: drop `.bin` files on
+  it (each is checked in the browser first), name them, delete them, start one, set the home network.
 
 ## Status
 
@@ -26,8 +28,37 @@ factory partition and:
   would copy and matches the digest esptool stored, so offsets and lengths are right:
   `sh test/build.sh ../RigDeck/docs/stable/rigdeck.bin ../RigDeck/docs/firmware/rigdeck.bin`
 - `LVGL=... sh test/ui_sim.sh`: the real touch interface on LVGL 9.5 on a PC, tapped through start-up, details,
-  copying, a failed copy, wrong chip, no card and empty card (screenshots in `test/out/ui/`).
+  copying, a failed copy, wrong chip, no card and empty card, the Wi-Fi panel, a web upload appearing and a
+  Start from the web page (screenshots in `test/out/ui/`).
+- `python3 test/web_test.py rigdeck.bin wifi-chip.bin nano.bin`: the web page in Chrome against
+  `test/web_mock.py` (a stand-in for the board's API): check, upload (byte-identical on the card), name file,
+  rename, start, delete, Wi-Fi setting, phone width. Also checks `docs/fwcheck.js` matches `main/web/fwcheck.js`.
 - Board code checked against ESP-IDF 6.1 headers. Built with `idf.py build`: not yet.
+
+## Wi-Fi and the web page
+
+The ESP32-P4 has no radio; Wi-Fi runs on the board's ESP32-C6 over SDIO (`esp_hosted`), exactly as in RigDeck.
+`components/espressif__esp_hosted` is RigDeck's copy of esp_hosted 3.1.0 with its local patch for the C6
+firmware these boards ship with (docs, tests and examples left out).
+
+- **Hotspot:** always on, `MultiDeck-XXXXXX` (from the board's MAC address), page at **http://192.168.4.1**.
+  Password: RigDeck's hotspot password when RigDeck is set up (`ft8ft8ft8` by default), else `multideck`.
+- **Home network:** MultiDeck joins the one RigDeck uses (read from RigDeck's `settings.txt` on the shared
+  `storage` partition, never written), or the one set on MultiDeck's own web page (kept in NVS, namespace
+  `multideck`; "Hotspot only" there turns the home network off for MultiDeck only).
+- The screen's header shows the address to open; the **Wi-Fi** button shows the hotspot name and password too.
+- If the Wi-Fi chip does not answer, MultiDeck works on without Wi-Fi.
+
+![The web page](docs/img/web-upload.png)
+
+The page (`main/web/index.html`, `fwcheck.js`) is built into the firmware, so it works on the hotspot without
+internet. Uploads go to `firmware/.up-<name>` first and are renamed when complete and readable, so a broken
+upload never shows up as a tile. The screen lists new files at once. There is no password on the page: anyone
+on the hotspot or the home network can add or delete files on the card (not flash anything without a tap on
+"Start").
+
+API (main/web.cpp): `GET /api/status`, `GET /api/state`, `POST /api/upload?name=` (body: the file),
+`/api/name?name=` (body: title line + description), `/api/delete?name=`, `/api/start?name=`, `/api/wifi` (form).
 
 ## Flash layout
 
@@ -104,6 +135,8 @@ The flasher page writes MultiDeck plus a blank `otadata`, and ends before RigDec
 | `main/launcher.cpp` | card scan, slot matching, copy / check / start |
 | `main/ui.cpp` | touch interface; `goldText` is RigDeck's gold renderer |
 | `main/sdcard.c`, `display.c` | card and display set-up as in RigDeck |
+| `main/net.cpp`, `main/web.cpp`, `main/web/` | Wi-Fi (hotspot + home network) and the web page |
+| `components/espressif__esp_hosted` | Wi-Fi chip driver: RigDeck's patched esp_hosted 3.1.0 |
 | `main/logo_font.c` | Audiowide subset (as RigDeck) |
 | `bootloader_components/multideck_boot_hook` | BOOT-after-reset check |
 | `components/multideck_return` | for other firmware: return to MultiDeck |

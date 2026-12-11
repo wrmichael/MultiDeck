@@ -1,6 +1,9 @@
 // microSD card, mounted the way RigDeck does it on this board: SDMMC slot 0, 4-bit, IOMUX pins,
 // powered from the ESP32-P4's on-chip LDO channel 4. The slot has no card-detect line, so the card is
 // looked for when MultiDeck starts and again on "Rescan".
+// The Wi-Fi chip is on slot 1 of the same SDMMC controller. Unmounting removes only slot 0 (the
+// default host's deinit is sdmmc_host_deinit_slot) and mounting again finds the controller already
+// there, so a Rescan does not disturb Wi-Fi.
 #include <stdio.h>
 #include <string.h>
 #include "esp_log.h"
@@ -14,12 +17,13 @@ static const char *TAG = "sdcard";
 static sdmmc_card_t *s_card = NULL;
 static sd_pwr_ctrl_handle_t s_pwr = NULL;
 static bool s_mounted = false;
+static char s_info[64] = "No microSD card";
 
 static esp_err_t mount(void)
 {
     esp_vfs_fat_sdmmc_mount_config_t mc = {
         .format_if_mount_failed = false,             // never: the card holds the user's firmware files
-        .max_files = 4,
+        .max_files = 6,                              // a copy to flash, an upload and a few headers at once
         .allocation_unit_size = 16 * 1024,
     };
     sdmmc_host_t host = SDMMC_HOST_DEFAULT();
@@ -50,7 +54,8 @@ bool sdcard_mount(char *info, size_t n)
     esp_err_t err = mount();
     if (err != ESP_OK) {
         ESP_LOGI(TAG, "no microSD card (%s)", esp_err_to_name(err));
-        snprintf(info, n, "%s", err == ESP_FAIL ? "Card not readable (format it FAT32)" : "No microSD card");
+        snprintf(s_info, sizeof s_info, "%s", err == ESP_FAIL ? "Card not readable (format it FAT32)" : "No microSD card");
+        snprintf(info, n, "%s", s_info);
         return false;
     }
     s_mounted = true;
@@ -58,7 +63,20 @@ bool sdcard_mount(char *info, size_t n)
     esp_vfs_fat_info(SDCARD_MOUNT, &total, &freeb);
     char name[8] = "SD card";
     if (s_card->cid.name[0]) { memcpy(name, s_card->cid.name, 7); name[7] = 0; }
-    snprintf(info, n, "%s, %.1f GB", name, total / 1e9);
+    snprintf(s_info, sizeof s_info, "%s, %.1f GB", name, total / 1e9);
+    snprintf(info, n, "%s", s_info);
     ESP_LOGI(TAG, "microSD card: %s", info);
     return true;
+}
+
+bool sdcard_mounted(char *info, size_t n)
+{
+    snprintf(info, n, "%s", s_info);
+    return s_mounted;
+}
+
+void sdcard_space(uint64_t *total, uint64_t *freeb)
+{
+    *total = *freeb = 0;
+    if (s_mounted) esp_vfs_fat_info(SDCARD_MOUNT, total, freeb);
 }

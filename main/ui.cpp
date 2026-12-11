@@ -250,7 +250,9 @@ static std::string mb(uint32_t bytes) {
 
 // ---- state ----------------------------------------------------------------------------------------
 static md::Catalog gCat;
-static lv_obj_t *gScr, *gGrid, *gEmpty, *gCardInfo, *gRescanBtn;
+static lv_obj_t *gScr, *gGrid, *gEmpty, *gCardInfo, *gRescanBtn, *gNetInfo, *gWifiBtn;
+static lv_obj_t *gWifi, *gWifiUrl, *gWifiBody;
+static uint32_t gSeenV = 0;
 static lv_obj_t *gModal, *gProg, *gProgBar, *gProgPct, *gProgMsg, *gProgBack, *gProgTitle, *gProgHint;
 static std::string gProgName;
 static lv_obj_t* gSplash;
@@ -323,15 +325,22 @@ static void closeModal(lv_event_t* = nullptr) {
     for (auto* b : gModalBufs) lv_draw_buf_destroy(b);
     gModalBufs.clear();
 }
-static void onStart(lv_event_t*) {
-    if (gSel < 0 || gSel >= (int)gCat.entries.size()) return;
-    md::Entry e = gCat.entries[gSel];
+static void closeWifi(lv_event_t* = nullptr) {
+    if (gWifi) { lv_obj_delete(gWifi); gWifi = gWifiUrl = gWifiBody = nullptr; }
+}
+static void startEntry(const md::Entry& e) {
     closeModal();
+    closeWifi();
     openProgress(e);
     if (!md::launch(e)) {
         lv_label_set_text(gProgMsg, "Could not start the copy.");
         progTick(nullptr);
     }
+}
+static void onStart(lv_event_t*) {
+    if (gSel < 0 || gSel >= (int)gCat.entries.size()) return;
+    md::Entry e = gCat.entries[gSel];
+    startEntry(e);
 }
 static void openDetail(int i) {
     const md::Entry& e = gCat.entries[i];
@@ -474,9 +483,89 @@ static void rebuild() {
 
 static void doScan(lv_timer_t* t) {
     if (t) lv_timer_delete(t);
+    gSeenV = md::catalogVersion();
     md::scan(gCat);
     rebuild();
     lv_obj_remove_state(gRescanBtn, LV_STATE_DISABLED);
+}
+
+// ---- Wi-Fi ----------------------------------------------------------------------------------------
+// The address to open, for the header and the Wi-Fi panel.
+static std::string webUrl(const md::NetInfo& n) {
+    if (!n.up) return "";
+    if (n.staState == "connected" && !n.staIp.empty()) return "http://" + n.staIp;
+    return "http://" + n.apIp;
+}
+static std::string netLine(const md::NetInfo& n) {
+    if (!n.up) return "Wi-Fi off";
+    if (n.staState == "connected") return "Web page: " + webUrl(n);
+    return "Hotspot " + n.apSsid + ", " + n.apIp;
+}
+static std::string wifiText(const md::NetInfo& n) {
+    std::string t;
+    t += "Board's hotspot:  " + n.apSsid + (n.apPass.empty() ? "  (open)" : "   password  " + n.apPass) + "\n";
+    t += "     join it, then open http://" + n.apIp + "\n\n";
+    if (n.staSsid.empty()) t += "Home network:  none. Set one on the web page.\n";
+    else {
+        t += "Home network:  " + n.staSsid + "   ";
+        if (n.staState == "connected") t += "connected, http://" + n.staIp;
+        else t += n.staState + (n.staReason.empty() ? "" : ": " + n.staReason);
+        t += "\n";
+    }
+    t += "     from " + n.source;
+    return t;
+}
+static void openWifi(lv_event_t* = nullptr) {
+    md::NetInfo n = md::netInfo();
+    gWifi = box(lv_layer_top(), 0, 0, W, H, 0x000000);
+    lv_obj_set_style_bg_opa(gWifi, LV_OPA_70, 0);
+    lv_obj_add_flag(gWifi, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(gWifi, [](lv_event_t* ev) { if (lv_event_get_target(ev) == gWifi) closeWifi(); }, LV_EVENT_CLICKED, nullptr);
+    const int CW = 800, CH = 440;
+    lv_obj_t* card = box(gWifi, (W - CW) / 2, (H - CH) / 2, CW, CH, PAN);
+    lv_obj_set_style_radius(card, 16, 0);
+    lv_obj_set_style_border_width(card, 1, 0);
+    lv_obj_set_style_border_color(card, C(LINE), 0);
+    lv_obj_add_flag(card, LV_OBJ_FLAG_CLICKABLE);
+    label(card, 28, 24, f28, TXT, LV_SYMBOL_WIFI "  Wi-Fi");
+    if (!n.up) {
+        lv_obj_t* l = label(card, 28, 90, f20, TXT, "The board's Wi-Fi chip did not answer, so there is no web page this time.\n"
+                                                     "Firmware can still be put on the card with a card reader.");
+        lv_obj_set_width(l, CW - 56);
+        lv_label_set_long_mode(l, LV_LABEL_LONG_MODE_WRAP);
+    } else {
+        label(card, 28, 80, f16, DIM, "To put firmware on the card from a phone or computer, open in a browser:");
+        gWifiUrl = label(card, 28, 108, f28, AMB, webUrl(n).c_str());
+        gWifiBody = label(card, 28, 170, f16, TXT, wifiText(n).c_str());
+        lv_obj_set_style_text_line_space(gWifiBody, 6, 0);
+        lv_obj_set_width(gWifiBody, CW - 56);
+        lv_label_set_long_mode(gWifiBody, LV_LABEL_LONG_MODE_WRAP);
+    }
+    button(card, CW - 24 - 180, CH - 24 - 60, 180, 60, PAN2, TXT, "Close", closeWifi);
+}
+
+// Every 300 ms: requests from the web page, changes it made to the card, the Wi-Fi line.
+static void webTick(lv_timer_t*) {
+    static int n = 0;
+    std::string req;
+    if (!gProg && md::takeStartRequest(req)) {
+        for (const auto& e : gCat.entries) {
+            bool match = req.rfind("slot:", 0) == 0 ? (e.path.empty() && req == "slot:" + std::to_string(e.slot)) : (e.file == req && !e.path.empty());
+            if (match && e.problem.empty()) { startEntry(e); return; }
+        }
+    }
+    if (md::catalogVersion() != gSeenV && !gModal && !gProg) {
+        gSeenV = md::catalogVersion();
+        md::scan(gCat, false);                           // no re-mount: an upload may be under way
+        rebuild();
+    }
+    if (++n % 3 == 0) {
+        md::NetInfo ni = md::netInfo();
+        lv_label_set_text(gNetInfo, netLine(ni).c_str());
+        lv_obj_set_style_text_color(gNetInfo, C(ni.staState == "connected" ? AMB : DIM), 0);
+        if (gWifiUrl) lv_label_set_text(gWifiUrl, webUrl(ni).c_str());
+        if (gWifiBody) lv_label_set_text(gWifiBody, wifiText(ni).c_str());
+    }
 }
 static void onRescan(lv_event_t*) {
     if (lv_obj_has_state(gRescanBtn, LV_STATE_DISABLED)) return;
@@ -532,7 +621,7 @@ static void showSplash() {
 
 extern "C" void ui_create(void) {
     if (gProgTimer) { lv_timer_delete(gProgTimer); gProgTimer = nullptr; }   // (the PC preview builds it more than once)
-    gProg = gModal = gSplash = nullptr;
+    gProg = gModal = gSplash = gWifi = gWifiUrl = gWifiBody = nullptr;
     gSplashDone = false;
     gScr = lv_screen_active();
     lv_obj_clean(gScr);
@@ -547,8 +636,22 @@ extern "C" void ui_create(void) {
     lv_obj_set_style_border_color(head, C(LINE), 0);
     if (lv_obj_t* im = goldImage(head, "MultiDeck", 300, 64, PAN, 0.45f)) lv_obj_set_pos(im, 14, 6);
     gBufs.clear();                                       // the header logo stays for good
+    // card and Wi-Fi lines, right-aligned before the buttons
     gCardInfo = label(head, 0, 0, f16, DIM, "");
-    lv_obj_align(gCardInfo, LV_ALIGN_RIGHT_MID, -190, 0);
+    lv_obj_set_width(gCardInfo, 380);
+    lv_obj_set_style_text_align(gCardInfo, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(gCardInfo, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(gCardInfo, 22);                    // one line (dots when too long)
+    lv_obj_set_pos(gCardInfo, W - 24 - 150 - 12 - 120 - 16 - 380, 14);
+    gNetInfo = label(head, 0, 0, f16, DIM, "Wi-Fi starting ...");
+    lv_obj_set_width(gNetInfo, 380);
+    lv_obj_set_style_text_align(gNetInfo, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(gNetInfo, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_set_height(gNetInfo, 22);
+    lv_obj_set_pos(gNetInfo, W - 24 - 150 - 12 - 120 - 16 - 380, 40);
+    lv_obj_add_flag(gNetInfo, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(gNetInfo, openWifi, LV_EVENT_CLICKED, nullptr);
+    gWifiBtn = button(head, W - 24 - 150 - 12 - 120, (HEAD_H - 50) / 2, 120, 50, PAN2, TXT, LV_SYMBOL_WIFI "  Wi-Fi", openWifi);
     gRescanBtn = button(head, W - 24 - 150, (HEAD_H - 50) / 2, 150, 50, PAN2, TXT, LV_SYMBOL_REFRESH "  Rescan", onRescan);
     lv_obj_set_style_text_color(lv_obj_get_child(gRescanBtn, 0), C(DIM), LV_STATE_DISABLED);
 
@@ -592,4 +695,5 @@ extern "C" void ui_create(void) {
     lv_obj_add_state(gRescanBtn, LV_STATE_DISABLED);
     if (CONFIG_MULTIDECK_SPLASH_MS > 0) showSplash();
     lv_timer_create(doScan, 80, nullptr);                // behind the start-up screen
+    lv_timer_create(webTick, 300, nullptr);
 }

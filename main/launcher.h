@@ -27,11 +27,35 @@ struct Catalog {
     bool sdOk = false;
     std::string sdInfo;        // "SD32G, 31.9 GB" or why there is no card
     std::string dir;           // the folder that was searched
+    uint64_t sdTotal = 0, sdFree = 0;
     std::vector<Entry> entries;
 };
 
-// Reads the card and the two app slots. Takes a moment (headers of every file, a hash of each slot).
-void scan(Catalog& out);
+// Reads the card and the two app slots. Takes a moment (headers of every file; the slots are hashed once
+// per start). remount: look for the card again first (Rescan); not while an upload is being written.
+void scan(Catalog& out, bool remount = true);
+
+// The web page changed the card (upload, delete, name): the screen lists it again.
+uint32_t catalogVersion();
+void catalogChanged();
+// An upload is being written to the card: no re-mount meanwhile.
+void cardBusy(bool busy);
+bool isCardBusy();
+// A firmware is being copied / started.
+bool launching();
+// "Start" on the web page: the screen takes it (by file name, or "slot:0" / "slot:1" for firmware
+// that is only on the board) and starts it as if tapped.
+void requestStart(const std::string& file);
+bool takeStartRequest(std::string& file);
+
+// Wi-Fi, for the screen (net.cpp on the board)
+struct NetInfo {
+    bool up = false;                      // the Wi-Fi chip answered
+    std::string apSsid, apPass, apIp;     // the board's own hotspot
+    std::string staSsid, staState, staIp, staReason;   // the home network ("" = none set)
+    std::string source;                   // where the home network came from
+};
+NetInfo netInfo();
 
 // Starts the chosen firmware in the background: copies it into a slot unless it is already there,
 // selects it and restarts. Watch progress().

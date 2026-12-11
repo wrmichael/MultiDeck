@@ -1,0 +1,284 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MultiDeck</title>
+<style>
+@font-face{font-family:"Audiowide";src:url("/font.ttf") format("truetype");font-display:swap}
+:root{--bg:#0d1317;--pan:#151e25;--pan2:#1c2831;--line:#2a3944;--amb:#f6b93b;--gold:#d4af5a;--ok:#3fcf8e;--bad:#ff6b6b;--txt:#e6edf1;--dim:#9fb0bb;
+--mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:17px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+main{max-width:940px;margin:0 auto;padding:20px 14px 60px}
+header{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;margin-bottom:14px}
+h1{font:400 44px/1.1 "Audiowide",system-ui,sans-serif;margin:0;
+   background:linear-gradient(180deg,#ffeca0 0%,#fad25c 18%,#b8801a 42%,#7a520a 50%,#c48e22 58%,#ffd664 78%,#966412 100%);
+   -webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(2px 3px 2px rgba(0,0,0,.6))}
+.sub{color:var(--dim);font-size:16px}
+h2{font-size:21px;margin:28px 0 10px}
+.card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:16px 18px}
+.btn{display:inline-block;background:var(--amb);color:#1a1300;border:0;border-radius:9px;padding:10px 18px;font:700 17px system-ui,sans-serif;cursor:pointer}
+.btn.alt{background:var(--pan2);color:var(--txt);border:1px solid var(--line);font-weight:600}
+.btn.red{background:#3a1c1f;color:#ffb3b3;border:1px solid #5b2a2e;font-weight:600}
+.btn[disabled]{opacity:.45;cursor:default}
+.btn.sm{padding:7px 13px;font-size:15px}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:26px 16px;text-align:center;color:var(--dim);cursor:pointer;background:var(--pan)}
+#drop.over{border-color:var(--amb);color:var(--txt)}
+#drop b{color:var(--txt)}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .amb{color:var(--amb)} .dim{color:var(--dim)}
+.up{margin-top:12px;background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.up .head{font-weight:700;font-size:18px}
+.up.lv-good .head{color:var(--ok)} .up.lv-meh .head{color:var(--amb)} .up.lv-bad .head{color:var(--bad)}
+.up ul{margin:6px 0 8px;padding-left:1.2em;font-size:15px} .up li{margin:2px 0}
+.fields{display:grid;grid-template-columns:150px 1fr;gap:8px 12px;align-items:center;margin:10px 0}
+.fields label{color:var(--dim);font-size:15px}
+input[type=text],input[type=password],textarea{width:100%;background:var(--bg);color:var(--txt);border:1px solid var(--line);border-radius:7px;padding:8px 10px;font:16px system-ui,sans-serif}
+textarea{min-height:56px;resize:vertical}
+.bar{height:10px;background:var(--pan2);border-radius:5px;overflow:hidden;margin-top:10px;display:none}
+.bar i{display:block;height:100%;width:0;background:var(--amb);transition:width .2s}
+.msg{margin-top:8px;font-size:15px}
+.files{display:grid;gap:10px}
+.fw{display:grid;grid-template-columns:64px 1fr auto;gap:12px;align-items:center;background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.fw.last{border-color:var(--gold)}
+.mono{font:400 26px "Audiowide",system-ui,sans-serif;text-align:center;color:var(--gold);
+      background:linear-gradient(180deg,#ffeca0,#fad25c 25%,#b8801a 50%,#ffd664 80%,#966412);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent}
+.fw .t{font-weight:700;font-size:18px}
+.fw .m{color:var(--dim);font-size:14px;word-break:break-all}
+.fw .s{font-size:14px;margin-top:2px}
+.fw .acts{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.edit{grid-column:1/-1;display:none}
+.banner{position:sticky;top:0;z-index:5;background:#221c0d;border:1px solid #5a4613;color:var(--txt);border-radius:10px;padding:10px 14px;margin-bottom:12px;display:none}
+.kv{display:grid;grid-template-columns:170px 1fr;gap:4px 12px;font-size:16px}
+.kv div:nth-child(odd){color:var(--dim)}
+code{font:15px var(--mono);background:var(--pan2);padding:1px 6px;border-radius:4px}
+footer{margin-top:36px;color:var(--dim);font-size:15px}
+a{color:var(--amb)}
+@media (max-width:620px){.fw{grid-template-columns:48px 1fr}.fw .acts{grid-column:1/-1;justify-content:flex-start}.mono{font-size:20px}
+  .fields,.kv{grid-template-columns:1fr}.fields label{margin-top:4px} h1{font-size:36px}}
+</style>
+</head>
+<body>
+<main>
+  <div class="banner" id="banner"></div>
+  <header><h1>MultiDeck</h1><span class="sub" id="sub">…</span></header>
+
+  <div id="nocard" class="card" style="display:none;border-color:#5b2a2e"><b class="bad">No microSD card in the board.</b>
+    Switch the board off, put in a FAT32 card, and switch it on again: the card slot has no detect switch.</div>
+
+  <h2>Add firmware to the card</h2>
+  <div id="drop" tabindex="0" role="button" aria-label="Choose firmware files to add"><b>Drop .bin files here</b> or click to choose
+    <div class="dim" style="font-size:15px;margin-top:4px">Each file is checked here first, the way MultiDeck checks it: chip, chip revision, size, complete and undamaged.</div>
+    <input type="file" id="pick" accept=".bin,application/octet-stream" multiple hidden></div>
+  <div id="ups"></div>
+
+  <h2>On the card <span class="dim" id="space" style="font-size:16px;font-weight:400"></span></h2>
+  <div class="files" id="files"><div class="dim">Loading…</div></div>
+
+  <h2>Wi-Fi</h2>
+  <div class="card">
+    <div class="kv" id="wifi"></div>
+    <div class="fields" style="margin-top:14px">
+      <label for="ssid">Home network</label><input type="text" id="ssid" maxlength="32" autocomplete="off" placeholder="name (2.4 GHz)">
+      <label for="pass">Password</label><input type="password" id="pass" maxlength="63" autocomplete="new-password" placeholder="password">
+    </div>
+    <button class="btn alt" id="wsave">Save and join</button>
+    <button class="btn alt" id="woff">Hotspot only</button>
+    <div class="msg" id="wmsg"></div>
+  </div>
+
+  <footer><span id="hint"></span><br>MultiDeck <span id="ver"></span> by AC9HP ·
+    <a href="https://wrmichael.github.io/MultiDeck/">flasher page</a> · <a href="https://github.com/wrmichael/MultiDeck">source</a></footer>
+</main>
+<script src="/fwcheck.js"></script>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? "" : s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c]));
+const mb = n => (n / 1048576).toFixed(n < 10485760 ? 2 : 1) + " MB";
+const gb = n => (n / 1e9).toFixed(1) + " GB";
+let S = null, seenV = 0, onCard = new Set();
+
+function monogram(t) {
+  const caps = (t.match(/[A-Z]/g) || []).join(""), words = t.split(/[^A-Za-z0-9]+/).filter(Boolean).map(w => w[0].toUpperCase()).join("");
+  if (caps.length >= 2) return caps.slice(0, 2);
+  if (words.length >= 2) return words.slice(0, 2);
+  const a = t.replace(/[^A-Za-z0-9]/g, "");
+  return a ? a[0].toUpperCase() + (a[1] || "").toLowerCase() : "?";
+}
+async function api(path, opts) {
+  const r = await fetch(path, opts);
+  let j = {};
+  try { j = await r.json(); } catch (e) { j = {ok: false, error: "No answer from the board (" + r.status + ")"}; }
+  if (!r.ok && j.ok !== false) j = {ok: false, error: "Error " + r.status};
+  return j;
+}
+
+// ---- status ----------------------------------------------------------------------------------------
+async function load() {
+  try { S = await (await fetch("/api/status", {cache: "no-store"})).json(); } catch (e) { $("sub").textContent = "the board does not answer"; return; }
+  seenV = S.v;
+  $("ver").textContent = S.version;
+  $("hint").textContent = S.hint;
+  $("sub").textContent = S.sd.ok ? S.sd.info : "no card";
+  $("nocard").style.display = S.sd.ok ? "none" : "block";
+  $("drop").style.opacity = S.sd.ok ? "" : ".5";
+  $("space").textContent = S.sd.ok ? "· " + gb(S.sd.free) + " free · folder " + S.dir : "";
+  onCard = new Set(S.files.filter(f => f.onCard).map(f => f.file.toLowerCase()));
+  renderFiles();
+  renderWifi(S.wifi);
+  renderProgress(S.progress);
+}
+function renderFiles() {
+  const box = $("files");
+  if (!S.files.length) { box.innerHTML = '<div class="dim">' + (S.sd.ok ? "No firmware yet: add some above." : "No card.") + "</div>"; return; }
+  box.innerHTML = S.files.map((f, i) => {
+    let st;
+    if (f.problem) st = '<span class="bad">⚠ ' + esc(f.problem) + "</span>";
+    else if (f.last) st = '<span style="color:var(--gold)">Started last</span>' + (f.slot >= 0 ? ' · <span class="ok">on the board</span>' : "");
+    else if (f.slot >= 0) st = '<span class="ok">On the board: starts at once</span>';
+    else st = '<span class="dim">On the card: copied to the board when started</span>';
+    if (f.warning) st += '<br><span class="amb">' + esc(f.warning) + "</span>";
+    const meta = [f.onCard ? f.file : "only on the board (slot ota_" + f.slot + ")", f.version, f.size ? mb(f.size) : ""].filter(Boolean).join(" · ");
+    const acts = '<button class="btn sm" data-a="start" data-i="' + i + '"' + (f.problem ? " disabled" : "") + ">▶ Start</button>" +
+      (f.onCard ? '<button class="btn sm alt" data-a="edit" data-i="' + i + '">Name</button><button class="btn sm red" data-a="del" data-i="' + i + '">Delete</button>' : "");
+    const edit = f.onCard ? '<div class="edit" id="ed' + i + '"><div class="fields"><label>Name on the tile</label><input type="text" maxlength="40" id="et' + i +
+      '" value="' + esc(f.title) + '"><label>Description</label><textarea id="ed2' + i + '" maxlength="400">' + esc(f.desc) +
+      '</textarea></div><button class="btn sm" data-a="save" data-i="' + i + '">Save</button> <span class="msg" id="em' + i + '"></span></div>' : "";
+    return '<div class="fw' + (f.last ? " last" : "") + '"><div class="mono">' + esc(monogram(f.title)) + '</div><div><div class="t">' + esc(f.title) +
+      '</div><div class="m">' + esc(meta) + (f.desc ? "<br>" + esc(f.desc).replace(/\n/g, "<br>") : "") + '</div><div class="s">' + st +
+      '</div></div><div class="acts">' + acts + "</div>" + edit + "</div>";
+  }).join("");
+}
+$("files").addEventListener("click", async e => {
+  const b = e.target.closest("button[data-a]");
+  if (!b) return;
+  const f = S.files[+b.dataset.i], i = b.dataset.i;
+  if (b.dataset.a === "start") {
+    if (!confirm("Start " + f.title + " on the board now?")) return;
+    const j = await api("/api/start?name=" + encodeURIComponent(f.file), {method: "POST"});
+    if (!j.ok) alert(j.error);
+  } else if (b.dataset.a === "del") {
+    if (!confirm("Delete " + f.file + " from the card?" + (f.slot >= 0 ? "\n(The copy on the board stays until it is replaced.)" : ""))) return;
+    const j = await api("/api/delete?name=" + encodeURIComponent(f.file), {method: "POST"});
+    if (!j.ok) alert(j.error);
+    load();
+  } else if (b.dataset.a === "edit") {
+    const ed = $("ed" + i);
+    ed.style.display = ed.style.display === "block" ? "none" : "block";
+  } else if (b.dataset.a === "save") {
+    const t = $("et" + i).value.trim(), d = $("ed2" + i).value.trim();
+    const j = await api("/api/name?name=" + encodeURIComponent(f.file), {method: "POST", body: t ? t + (d ? "\n" + d : "") : ""});
+    $("em" + i).textContent = j.ok ? "Saved." : j.error;
+    if (j.ok) setTimeout(load, 400);
+  }
+});
+
+function renderWifi(w) {
+  const rows = [];
+  rows.push(["Hotspot", w.up ? w.apSsid + (w.apPass ? " · password " + w.apPass : " · open") + " · http://" + w.apIp : "Wi-Fi chip not answering"]);
+  if (w.staSsid) {
+    let st = w.staState === "connected" ? '<span class="ok">connected</span> · http://' + esc(w.staIp) : esc(w.staState) + (w.staReason ? ": " + esc(w.staReason) : "");
+    rows.push(["Home network", esc(w.staSsid) + " · " + st]);
+  } else rows.push(["Home network", "none"]);
+  rows.push(["Set by", esc(w.source)]);
+  $("wifi").innerHTML = rows.map(([k, v]) => "<div>" + k + "</div><div>" + v + "</div>").join("");
+  if (!$("ssid").value && document.activeElement !== $("ssid")) $("ssid").placeholder = w.staSsid || "name (2.4 GHz)";
+}
+async function setWifi(ssid, pass) {
+  $("wmsg").textContent = "…";
+  const j = await api("/api/wifi", {method: "POST", headers: {"Content-Type": "application/x-www-form-urlencoded"},
+    body: "ssid=" + encodeURIComponent(ssid) + "&pass=" + encodeURIComponent(pass)});
+  $("wmsg").textContent = j.ok ? j.message : j.error;
+  $("wmsg").className = "msg " + (j.ok ? "ok" : "bad");
+}
+$("wsave").onclick = () => { const s = $("ssid").value.trim(); if (!s) { $("wmsg").textContent = "Enter the network name."; return; } setWifi(s, $("pass").value); };
+$("woff").onclick = () => { if (confirm("Use only the board's own hotspot (no home network)?")) setWifi("", ""); };
+
+function renderProgress(p) {
+  const b = $("banner");
+  if (p.launching || p.phase === "failed") {
+    b.style.display = "block";
+    b.innerHTML = p.phase === "failed" ? '<span class="bad">Could not start: ' + esc(p.message) + "</span>"
+      : "<b>The board is starting a firmware.</b> " + esc(p.message) + (p.phase === "copying" ? " (" + p.percent + " %)" : "") +
+        (p.phase === "starting" ? " This page stops answering when it has started." : "");
+  } else b.style.display = "none";
+}
+setInterval(async () => {
+  try {
+    const s = await (await fetch("/api/state", {cache: "no-store"})).json();
+    renderProgress(s.progress);
+    if (S) renderWifi(s.wifi);
+    if (s.v !== seenV && !uploading) load();
+  } catch (e) { /* restarting or out of range */ }
+}, 2500);
+
+// ---- uploads ----------------------------------------------------------------------------------------
+let uploading = 0, nUp = 0;
+const drop = $("drop"), pick = $("pick");
+drop.addEventListener("click", () => pick.click());
+drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick.click(); } });
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); [...e.dataTransfer.files].forEach(add); });
+pick.addEventListener("change", () => { [...pick.files].forEach(add); pick.value = ""; });
+
+function cardName(n) {
+  let b = n.replace(/\.bin$/i, "").replace(/[^A-Za-z0-9 ._()+-]/g, "_").replace(/\.\.+/g, ".").replace(/^[._ ]+/, "").slice(0, 70);
+  return (b || "firmware") + ".bin";
+}
+async function add(file) {
+  const k = ++nUp, el = document.createElement("div");
+  el.className = "up";
+  el.innerHTML = '<div class="head">Checking ' + esc(file.name) + "…</div>";
+  $("ups").prepend(el);
+  const d = new Uint8Array(await file.arrayBuffer());
+  const {o, r} = await mdCheck(d);
+  el.className = "up lv-" + r.level;
+  const what = o.ok ? [o.project, o.version, o.idf ? "ESP-IDF " + o.idf : "", o.date ? "built " + o.date : ""].filter(Boolean).join(" · ") : "";
+  let h = '<div class="head">' + esc(r.head) + '</div><div class="dim" style="font-size:15px">' + esc(file.name) + " · " + mb(file.size) +
+    (what ? " · " + esc(what) : "") + "</div><ul>" + r.notes.map(([c, t]) => '<li class="' + c + '">' + esc(t) + "</li>").join("") + "</ul>";
+  if (r.level !== "bad") {
+    const nm = cardName(file.name);
+    h += '<div class="fields"><label>File on the card</label><input type="text" id="fn' + k + '" value="' + esc(nm) + '">' +
+      '<label>Name on the tile</label><input type="text" id="ft' + k + '" maxlength="40" placeholder="optional, e.g. ' + esc(o.project || "") + '">' +
+      '<label>Description</label><input type="text" id="fd' + k + '" maxlength="200" placeholder="optional"></div>' +
+      '<button class="btn" id="go' + k + '">Put it on the card</button> <button class="btn alt" id="no' + k + '">Remove</button>' +
+      '<span class="msg" id="fm' + k + '" style="margin-left:10px"></span><div class="bar" id="fb' + k + '"><i></i></div>';
+  } else h += '<button class="btn alt" id="no' + k + '">Remove</button>';
+  el.innerHTML = h;
+  $("no" + k).onclick = () => el.remove();
+  if (r.level === "bad") return;
+  const warnName = () => { const n = $("fn" + k).value.trim(); $("fm" + k).textContent = onCard.has(n.toLowerCase()) ? "Replaces the file with this name." : ""; };
+  $("fn" + k).oninput = warnName; warnName();
+  $("go" + k).onclick = () => send(k, file, el);
+}
+function send(k, file, el) {
+  const name = $("fn" + k).value.trim(), title = $("ft" + k).value.trim(), desc = $("fd" + k).value.trim();
+  if (!/^[A-Za-z0-9][A-Za-z0-9 ._()+-]*\.bin$/i.test(name) || name.length > 80) { $("fm" + k).textContent = "Use a plain name ending in .bin"; return; }
+  if (S && S.sd.ok && file.size + 262144 > S.sd.free) { $("fm" + k).textContent = "Not enough room on the card."; return; }
+  const go = $("go" + k), bar = $("fb" + k), m = $("fm" + k);
+  go.disabled = true; bar.style.display = "block"; m.className = "msg"; m.textContent = "Sending…";
+  uploading++;
+  const x = new XMLHttpRequest();
+  x.open("POST", "/api/upload?name=" + encodeURIComponent(name));
+  x.upload.onprogress = e => { if (e.lengthComputable) { bar.firstChild.style.width = (100 * e.loaded / e.total) + "%"; m.textContent = Math.round(100 * e.loaded / e.total) + " %"; } };
+  x.onload = async () => {
+    uploading--;
+    let j = {};
+    try { j = JSON.parse(x.responseText); } catch (e) { j = {ok: false, error: "Error " + x.status}; }
+    if (j.ok && title) {
+      const n = await api("/api/name?name=" + encodeURIComponent(name), {method: "POST", body: title + (desc ? "\n" + desc : "")});
+      if (!n.ok) j.message += " (name file: " + n.error + ")";
+    }
+    m.className = "msg " + (j.ok ? "ok" : "bad");
+    m.textContent = j.ok ? j.message + " The board's screen lists it now." : j.error;
+    if (!j.ok) go.disabled = false;
+    load();
+  };
+  x.onerror = () => { uploading--; m.className = "msg bad"; m.textContent = "The upload did not get through. Try again."; go.disabled = false; };
+  x.send(file);
+}
+load();
+</script>
+</body>
+</html>

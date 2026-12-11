@@ -39,6 +39,13 @@ CONFIG_LV_FONT_MONTSERRAT_36=y
 # The gold Audiowide logo, drawn from a TTF (main/logo_font.c), exactly as RigDeck's start-up screen.
 CONFIG_LV_USE_TINY_TTF=y
 
+# Wi-Fi through the board's ESP32-C6 (esp_hosted), as RigDeck. The Wi-Fi chip firmware 3.x sends
+# ~16 kB SDIO transfers: those DMA buffers go to PSRAM, leaving internal RAM for the rest.
+CONFIG_EH_HOST_PORT_DMA_PREFER_SPIRAM=y
+# Web page: uploads of firmware to the card (main/web.cpp)
+CONFIG_HTTPD_MAX_REQ_HDR_LEN=1024
+CONFIG_LWIP_MAX_SOCKETS=16
+
 # microSD card: long file names ("RigDeck-1.1.6.bin").
 CONFIG_FATFS_LFN_HEAP=y
 CONFIG_FATFS_MAX_LFN=255
