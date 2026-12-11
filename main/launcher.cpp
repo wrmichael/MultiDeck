@@ -165,6 +165,8 @@ static void checkEntry(Entry& e, const fwi_info_t& fi) {
     } else if (strcmp(fi.project, "multideck") == 0) {
         e.problem = "This is MultiDeck itself. Update MultiDeck over USB instead.";
     }
+    if (e.problem.empty() && strcmp(fi.project, "rigdeck-nano") == 0)
+        e.warning = "This is RigDeck for the ESP32-P4-NANO board (no screen). Use the 7-inch RigDeck download for this board.";
     // A full-flash image carries its own partition table: if its data partitions are not where this
     // board has them, the firmware will look for its settings in the wrong place.
     if (fi.merged && e.problem.empty()) {

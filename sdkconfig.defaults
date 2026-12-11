@@ -10,6 +10,11 @@ CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions.csv"
 # (most firmware does not) would be thrown out on its second reset.
 CONFIG_BOOTLOADER_APP_ROLLBACK_ENABLE=n
 
+# The bootloader has to fit in 0x2000-0x8000 (24 KB, RigDeck's layout keeps the partition table at 0x8000).
+# RigDeck's is 24.1 KB at the default INFO level; MultiDeck's BOOT-button check took it over the limit.
+# WARN level drops the bootloader's start-up messages (a few KB of text); its warnings and errors stay.
+CONFIG_BOOTLOADER_LOG_LEVEL_WARN=y
+
 CONFIG_FREERTOS_HZ=1000
 CONFIG_COMPILER_OPTIMIZATION_PERF=y
 CONFIG_ESP_MAIN_TASK_STACK_SIZE=10240

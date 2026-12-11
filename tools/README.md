@@ -6,7 +6,8 @@ Double-click helpers for Windows, the same set as RigDeck's tools folder. They u
 | | |
 |---|---|
 | `update_flash.bat` | `git pull`, build and flash MultiDeck over USB. Log: `flash.log` |
-| `release.bat` | `git pull`, then `release.ps1`: `docs\firmware\multideck.bin`, `otadata.bin`, `manifest.json` for the flasher page. Log: `release.log` |
+| `release.bat` | `git pull`, then `release.ps1`: `docs\firmware\multideck.bin`, `otadata.bin`, `manifest.json` for the flasher page. Log: `release.log`. Then `git add docs version.txt`, commit, push |
+| `sync_config.ps1` | run by the two above: makes a fresh `sdkconfig` when `sdkconfig.defaults` has changed |
 | `capture.bat [COMx] [seconds]` | restarts the board and saves its serial log for 3 minutes to `monitor.log` |
 | `capture_10min.bat` | the same for 10 minutes |
 | `capture_live.bat [COMx] [seconds]` | saves the log without restarting the board (`monitor_live.log`), e.g. while a firmware started from MultiDeck runs |

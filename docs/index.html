@@ -4,8 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MultiDeck Flasher</title>
-<meta name="description" content="Install MultiDeck, the firmware launcher, on the Waveshare ESP32-P4 7-inch touch board from your browser.">
-<!-- ESP Web Tools: the browser flasher used by ESPHome. Major version pinned as its documentation recommends. -->
+<meta name="description" content="Install MultiDeck, the firmware launcher for the RigDeck board (Waveshare ESP32-P4 7-inch touch), from your browser.">
+<!-- ESP Web Tools: the browser flasher used by ESPHome and RigDeck. Major version pinned as its documentation recommends. -->
 <script type="module" src="https://unpkg.com/esp-web-tools@10/dist/web/install-button.js?module"></script>
 <style>
 @font-face{font-family:"Audiowide";src:url("fonts/Audiowide-Regular.ttf") format("truetype");font-display:swap}
@@ -13,73 +13,281 @@
 --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,"Liberation Mono",monospace}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--txt);font:18px/1.55 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-main{max-width:860px;margin:0 auto;padding:28px 16px 60px}
-h1{font:400 52px/1.1 "Audiowide",system-ui,sans-serif;margin:0;letter-spacing:.5px;
+main{max-width:920px;margin:0 auto;padding:28px 16px 60px}
+h1{font:400 56px/1.1 "Audiowide",system-ui,sans-serif;margin:0;letter-spacing:.5px;
    background:linear-gradient(180deg,#ffeca0 0%,#fad25c 18%,#b8801a 42%,#7a520a 50%,#c48e22 58%,#ffd664 78%,#966412 100%);
    -webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(3px 4px 3px rgba(0,0,0,.6))}
 .tag{font-size:20px;color:var(--dim);margin:6px 0 26px}
-h2{font-size:24px;margin:34px 0 12px}
+h2{font-size:25px;margin:38px 0 12px}
 .card{background:var(--pan);border:1px solid var(--line);border-radius:12px;padding:22px 22px 18px}
-.ver{font:600 18px var(--mono);color:var(--dim)}
+.ver{font:600 17px var(--mono);color:var(--dim)}
 ol{padding-left:1.4em;margin:12px 0 0}
-li{margin:10px 0}
+li{margin:9px 0}
 li b{color:#fff}
 .btn{display:inline-block;background:var(--amb);color:#1a1300;border:0;border-radius:10px;padding:16px 30px;font:700 22px system-ui,sans-serif;cursor:pointer;text-decoration:none}
 .btn:hover{filter:brightness(1.08)}
+.btn[disabled]{background:var(--pan2);color:var(--dim);border:1px solid var(--line);cursor:default;filter:none}
 .btn.alt{background:var(--pan2);color:var(--txt);border:1px solid var(--line);font-size:18px;padding:12px 20px}
 .row{display:flex;flex-wrap:wrap;gap:14px;align-items:center;margin:20px 0 6px}
-.warn{border-left:5px solid var(--amb);background:#221c0d;padding:12px 16px;border-radius:6px;margin:16px 0}
+.warn{border-left:5px solid var(--amb);background:#221c0d;padding:12px 16px;border-radius:6px;margin:16px 0 4px}
+.note{color:var(--dim);font-size:16px}
 code{font:16px var(--mono);background:var(--pan2);padding:2px 6px;border-radius:4px}
-pre{font:15px/1.5 var(--mono);background:var(--pan2);padding:12px 16px;border-radius:8px;overflow:auto}
+pre{font:15px/1.5 var(--mono);background:var(--pan2);padding:12px 16px;border-radius:8px;overflow:auto;margin:10px 0}
 a{color:var(--amb)}
-footer{margin-top:40px;color:var(--dim);font-size:16px}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.shots figure{margin:0}
+.shots figure.wide{grid-column:1/-1}
+.shots img{display:block;width:100%;height:auto;border:1px solid var(--line);border-radius:8px}
+figcaption{color:var(--dim);font-size:15px;margin-top:6px}
+#drop{border:2px dashed var(--line);border-radius:12px;padding:26px 18px;text-align:center;color:var(--dim);cursor:pointer;background:var(--pan)}
+#drop.over{border-color:var(--amb);color:var(--txt)}
+#drop b{color:var(--txt)}
+.res{margin-top:14px;display:none}
+.res .head{font-weight:700;font-size:20px;margin-bottom:6px}
+.res{color:var(--txt)} .res.lv-good .head{color:var(--ok)} .res.lv-bad .head{color:var(--bad)} .res.lv-meh .head{color:var(--amb)}
+.res table{border-collapse:collapse;font-size:16px}
+.res td{padding:3px 14px 3px 0;vertical-align:top}
+.res td:first-child{color:var(--dim);white-space:nowrap}
+.res ul{margin:8px 0 0;padding-left:1.2em}
+.res li{margin:4px 0}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .amb{color:var(--amb)} .dim{color:var(--dim)}
+footer{margin-top:44px;color:var(--dim);font-size:16px}
 esp-web-install-button:not(:defined) [slot=unsupported],esp-web-install-button:not(:defined) [slot=not-allowed]{display:none}
+@media (max-width:640px){.shots{grid-template-columns:1fr} h1{font-size:44px}}
 </style>
 </head>
 <body>
 <main>
   <h1>MultiDeck</h1>
-  <p class="tag">Keep several firmware on a microSD card and pick one on the touch screen. From the maker of RigDeck.</p>
+  <p class="tag">Keep several firmware on a microSD card and pick one on the touch screen. A firmware launcher for the
+    <a href="../RigDeck/">RigDeck</a> board, by AC9HP.</p>
 
   <div class="card">
     <div class="ver">Waveshare ESP32-P4-WIFI6-Touch-LCD-7B · <span id="v">…</span></div>
     <ol>
       <li>Connect the board's <b>USB-C port</b> to this computer with a data cable.</li>
-      <li>Press <b>Install MultiDeck</b>, pick the board's serial port, and follow the steps. Leave <b>"Erase device" unticked</b>: RigDeck's settings and log are kept.</li>
-      <li>Copy firmware <code>.bin</code> files into a folder named <b>firmware</b> on a FAT32 microSD card and put it in the board.</li>
+      <li>Press <b>Install MultiDeck</b>, pick the board's serial port (often "USB Serial" or "CH343"), and follow the steps.</li>
+      <li>When asked, leave <b>"Erase device" unticked</b>: RigDeck's settings, log and Wi-Fi name stay on the board.</li>
+      <li>Put firmware <code>.bin</code> files in a folder named <b>firmware</b> on a FAT32 microSD card (<a href="#card">see below</a>), put the card in, and restart the board.</li>
       <li>Tap a firmware on the screen, then <b>Start</b>.</li>
     </ol>
     <div class="row">
-      <esp-web-install-button manifest="manifest.json">
-        <button slot="activate" class="btn">Install MultiDeck</button>
-        <span slot="unsupported">Use Chrome or Edge on a computer to install from this page.</span>
-        <span slot="not-allowed">This page needs HTTPS.</span>
+      <esp-web-install-button id="inst" manifest="manifest.json">
+        <button slot="activate" class="btn" id="instBtn">Install MultiDeck</button>
+        <div slot="unsupported" class="note">This browser cannot flash devices. Use <b>Chrome</b> or <b>Edge</b> on a Windows, Mac, Linux or ChromeOS computer.</div>
+        <div slot="not-allowed" class="note">Flashing needs a secure (https) page. Open this page from its GitHub Pages address.</div>
       </esp-web-install-button>
-      <a class="btn alt" href="firmware/multideck.bin" download>Download .bin</a>
+      <a class="btn alt" id="dl" href="firmware/multideck.bin" download="multideck.bin">Download .bin</a>
     </div>
-    <div class="warn"><b>Back to MultiDeck</b> from any firmware: tap <b>RESET</b>, then straight away press and hold <b>BOOT</b> until MultiDeck appears.
-      (Holding BOOT <i>while</i> pressing RESET puts the board in USB download mode instead: just tap RESET again.)</div>
+    <div class="warn">Installing MultiDeck replaces RigDeck in the board's main firmware spot. RigDeck then runs <b>from the card</b>
+      like any other firmware, with its settings and log as they were. Download your RigDeck log first, just in case.</div>
   </div>
 
-  <h2>Which files work</h2>
-  <p>Any ESP32-P4 application image: <code>build/&lt;project&gt;.bin</code> from <code>idf.py build</code>, or a full-flash release image
-     (like <code>rigdeck-1.0.0.bin</code> from the RigDeck page). MultiDeck takes the app out of a full-flash image and checks
-     chip, chip revision and size before copying anything. Up to 4 MB per firmware.</p>
-  <p>Optional: a text file with the same name (<code>RigDeck.txt</code> next to <code>RigDeck.bin</code>) gives the name on the
-     tile (first line) and a short description (the next lines).</p>
+  <h2 id="card">Firmware for the card</h2>
+  <p>MultiDeck lists every <code>.bin</code> in the card's <code>firmware</code> folder. Both kinds work: a release image for
+    address 0x0 (like RigDeck's download) or <code>build/&lt;project&gt;.bin</code> from <code>idf.py build</code>. Up to 4 MB each.</p>
+  <div class="row" style="margin-top:8px">
+    <a class="btn alt" id="rdBin" href="../RigDeck/stable/rigdeck.bin" download="RigDeck.bin">Download RigDeck <span id="rdVer"></span> for the card</a>
+    <a class="btn alt" id="rdTxt" href="#" download="RigDeck.txt">and its name file</a>
+  </div>
+  <p class="note">Optional name file: a text file with the same name as the firmware (<code>RigDeck.txt</code> next to
+    <code>RigDeck.bin</code>). Its first line is the name on the tile, the next lines a short description.</p>
 <pre>firmware/
   RigDeck.bin
-  RigDeck.txt        RigDeck
-                     FT8 / FT4 station, logger and control head.
+  RigDeck.txt      <span style="color:var(--dim)">RigDeck
+                   FT8 / FT4 station, logger and control head.</span>
   meshtastic.bin</pre>
-  <p>The last two firmware started stay on the board and start at once next time, card or no card.</p>
+  <p>The last two firmware you started stay on the board: they start at once next time, even with the card out.</p>
 
+  <h2 id="check">Will it run under MultiDeck?</h2>
+  <p>Drop a <code>.bin</code> here to check it the way MultiDeck does before it copies anything: right chip, chip revision, size,
+    complete and undamaged. The file stays on this computer.</p>
+  <div id="drop" tabindex="0" role="button" aria-label="Choose a firmware file to check"><b>Drop a .bin file here</b> or click to choose one
+    <input type="file" id="pick" accept=".bin,application/octet-stream" hidden></div>
+  <div class="res" id="res" aria-live="polite"><div class="head" id="resHead"></div><table id="resTab"></table><ul id="resList"></ul></div>
+
+  <h2>Getting back to MultiDeck</h2>
+  <p>From any firmware: <b>tap RESET, then straight away press and hold BOOT</b> until MultiDeck appears. Your firmware stays on
+    the board and can be started again from MultiDeck without copying.</p>
+  <p class="note">Holding BOOT <i>while</i> pressing RESET puts the board in USB download mode instead (the screen stays dark):
+    just tap RESET again. Firmware with a "Back to MultiDeck" button (the <a href="https://github.com/wrmichael/MultiDeck/tree/main/components/multideck_return">multideck_return</a>
+    component) can also return without the buttons.</p>
+
+  <h2>Screens</h2>
+  <div class="shots">
+    <figure class="wide"><img src="img/screen-main.png" width="1024" height="600" alt="MultiDeck main screen: tiles with gold monograms for RigDeck, RigDeck stable, Lvgl demo, Meshtastic, Weather Station and Wi-Fi chip, each with version and state"><figcaption>Every firmware on the card as a tile, with what is already on the board.</figcaption></figure>
+    <figure><img src="img/screen-splash.png" width="1024" height="600" alt="Start screen: MultiDeck in gold, Firmware launcher by AC9HP" loading="lazy"><figcaption>The start screen, in RigDeck's gold.</figcaption></figure>
+    <figure><img src="img/screen-details.png" width="1024" height="600" alt="Details of RigDeck: version, ESP-IDF version, build date, file name and size, already on the board, Cancel and Start buttons" loading="lazy"><figcaption>Details, then Start.</figcaption></figure>
+    <figure><img src="img/screen-copying.png" width="1024" height="600" alt="Starting RigDeck stable: progress bar at 40 percent while copying from the card" loading="lazy"><figcaption>Copying from the card.</figcaption></figure>
+    <figure><img src="img/screen-wrong-chip.png" width="1024" height="600" alt="Details of a Wi-Fi chip image: built for ESP32-C6, not for this board's ESP32-P4, Start greyed out" loading="lazy"><figcaption>Files it cannot run are caught before anything is written.</figcaption></figure>
+  </div>
+  <p class="note">Shown with sample firmware.</p>
+
+  <h2>Other ways to flash</h2>
+  <p>The .bin above is a complete image for address <code>0x0</code>. With esptool, together with the blank slot selector
+    (<a href="firmware/otadata.bin">otadata.bin</a>) so that the board starts MultiDeck:</p>
+  <p><code>esptool --chip esp32p4 write-flash 0x0 multideck.bin 0x7C0000 otadata.bin</code></p>
+  <p>Or Espressif's <a href="https://espressif.github.io/esptool-js/">online flasher</a>: add <code>multideck.bin</code> at 0x0 and
+    <code>otadata.bin</code> at 0x7C0000.</p>
+  <p><b>Back to RigDeck on its own:</b> install RigDeck from <a href="../RigDeck/">its page</a>. That puts RigDeck in the main spot
+    again; the firmware in the two app slots is simply not used any more.</p>
+
+  <h2>About</h2>
+  <p>MultiDeck lives in the board's factory partition and uses RigDeck's flash layout unchanged, so RigDeck's settings, log and
+    Wi-Fi chip image are kept. It reads each file before touching flash, copies the firmware you pick into one of two 4 MB app
+    slots with a progress bar, checks it, and starts it.</p>
   <p><a href="https://github.com/wrmichael/MultiDeck">Source code and technical README on GitHub</a> · MIT licence</p>
-  <footer>MultiDeck by AC9HP. Flashing uses <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>. Title font: Audiowide (<a href="fonts/Audiowide-OFL.txt">SIL Open Font License</a>).</footer>
+
+  <footer>MultiDeck by AC9HP. Flashing uses <a href="https://esphome.github.io/esp-web-tools/">ESP Web Tools</a>; nothing is
+    installed on your computer. Title font: Audiowide (<a href="fonts/Audiowide-OFL.txt">SIL Open Font License</a>).</footer>
 </main>
+
+<script id="fwimage">
+// The same reading as MultiDeck's main/fwimage.c and the checks in main/launcher.cpp.
+const MD = {
+  CHIP_P4: 0x0012,
+  SLOT: 0x400000,
+  // the board's data partitions (partitions.csv, as RigDeck's)
+  DATA: {nvs: [0x9000, 0x6000], phy_init: [0xf000, 0x1000], storage: [0x310000, 0x200000], c6fw: [0x600000, 0x1C0000]},
+  CHIPS: {0x0000: "ESP32", 0x0002: "ESP32-S2", 0x0005: "ESP32-C3", 0x0009: "ESP32-S3", 0x000C: "ESP32-C2", 0x000D: "ESP32-C6",
+          0x0010: "ESP32-H2", 0x0012: "ESP32-P4", 0x0014: "ESP32-C61", 0x0017: "ESP32-C5"},
+};
+function mdInspect(d) {
+  const n = d.length, u16 = o => d[o] | d[o + 1] << 8, u32 = o => (d[o] | d[o + 1] << 8 | d[o + 2] << 16 | d[o + 3] << 24) >>> 0;
+  const str = (o, max) => { let s = ""; for (let i = 0; i < max && o + i < n && d[o + i]; i++) { const c = d[o + i]; s += c >= 32 && c < 127 ? String.fromCharCode(c) : "?"; } return s; };
+  const o = {ok: false, error: "", merged: false, appOffset: 0, appLen: 0, parts: []};
+  const fail = m => (o.error = m, o);
+  if (n < 24 + 8 + 256) return fail("The file is too small to be firmware.");
+  let base = 0;
+  const table = n > 0x8000 + 32 && u16(0x8000) === 0x50AA;
+  if (!table && d[0] !== 0xE9) return fail("Not an ESP firmware image (no 0xE9 at the start).");
+  if (table) {
+    o.merged = true;
+    let pick = 0, first = 0;
+    for (let i = 0; i < 24; i++) {
+      const e = 0x8000 + i * 32;
+      if (e + 32 > n || u16(e) !== 0x50AA) break;
+      const p = {type: d[e + 2], subtype: d[e + 3], offset: u32(e + 4), size: u32(e + 8), label: str(e + 12, 16)};
+      o.parts.push(p);
+      if (p.type === 0 && p.offset < n) { if (p.subtype === 0 && !pick) pick = p.offset; if (!first) first = p.offset; }
+    }
+    base = pick || first;
+    if (!base) return fail("A full-flash image, but its partition table has no app inside the file.");
+    if (d[base] !== 0xE9) return fail("A full-flash image, but there is no app where its partition table says.");
+  }
+  o.appOffset = base;
+  o.chip = u16(base + 12);
+  o.minRev = u16(base + 15);
+  o.maxRev = u16(base + 17);
+  if (o.minRev === 0 && d[base + 14]) o.minRev = d[base + 14] * 100;
+  const nseg = d[base + 1];
+  if (nseg < 1 || nseg > 16) return fail("The image header is damaged (segment count).");
+  const a = base + 32;
+  if (a + 256 > n) return fail("The file ends inside the image header.");
+  if (u32(a) !== 0xABCD5432) return fail("This is not an application (a bootloader or data image?).");
+  o.version = str(a + 16, 32); o.project = str(a + 48, 32); o.time = str(a + 80, 16); o.date = str(a + 96, 16); o.idf = str(a + 112, 32);
+  let pos = base + 24;
+  for (let i = 0; i < nseg; i++) {
+    if (pos + 8 > n) return fail("The file is cut short (a segment header is missing).");
+    const len = u32(pos + 4);
+    if (len > 16 * 1024 * 1024 || pos + 8 + len > n) return fail("The file is cut short (a segment is incomplete).");
+    pos += 8 + len;
+  }
+  let rel = ((pos - base) + 16) & ~15;
+  o.hasSha = d[base + 23] === 1;
+  if (o.hasSha) {
+    if (base + rel + 32 > n) return fail("The file is cut short (the SHA-256 at the end is missing).");
+    o.sha = d.slice(base + rel, base + rel + 32);
+    rel += 32;
+  } else if (base + rel > n) return fail("The file is cut short (no checksum).");
+  o.appLen = rel;
+  o.ok = true;
+  return o;
+}
+// verdict: {level: "good" | "meh" | "bad", head, notes: [[class, text]]}
+function mdVerdict(o) {
+  const v = n => (n / 100 | 0) + "." + n % 100;
+  const notes = [];
+  if (!o.ok) return {level: "bad", head: "MultiDeck cannot use this file", notes: [["bad", o.error]]};
+  let bad = false;
+  if (o.chip !== MD.CHIP_P4) { bad = true; notes.push(["bad", "Built for " + (MD.CHIPS[o.chip] || "another chip") + ", not for this board's ESP32-P4."]); }
+  else notes.push(["ok", "Built for the ESP32-P4."]);
+  if (o.appLen > MD.SLOT) { bad = true; notes.push(["bad", "Too big: " + (o.appLen / 1048576).toFixed(2) + " MB, the app slots hold 4 MB."]); }
+  else notes.push(["ok", (o.appLen / 1048576).toFixed(2) + " MB: fits in a 4 MB app slot."]);
+  if (o.project === "multideck") { bad = true; notes.push(["bad", "This is MultiDeck itself: install it with the button at the top, not from the card."]); }
+  if (o.project === "rigdeck-nano") notes.push(["amb", "This is RigDeck for the ESP32-P4-NANO board (no screen). For this board use the 7-inch RigDeck download."]);
+  if (o.chip === MD.CHIP_P4 && o.minRev) notes.push(["dim", "Needs ESP32-P4 chip revision v" + v(o.minRev) + " or newer" +
+      (o.maxRev !== 0xFFFF ? " (up to v" + v(o.maxRev) + ")" : "") + ". If the board's chip is older, MultiDeck says so and does not start it."]);
+  let meh = o.project === "rigdeck-nano";
+  if (o.merged && !bad) {
+    for (const p of o.parts) {
+      if (p.type !== 1 || p.subtype === 0) continue;
+      const q = MD.DATA[p.label];
+      if (!q || q[0] !== p.offset || q[1] !== p.size) {
+        meh = true;
+        notes.push(["amb", "Built for a different flash layout (its \"" + p.label + "\" partition is elsewhere on the board): it runs, but its settings may not be kept."]);
+        break;
+      }
+    }
+  }
+  if (!o.hasSha) notes.push(["amb", "The image has no SHA-256: MultiDeck copies it each time it is started (it cannot recognise it in a slot)."]);
+  const head = bad ? "MultiDeck cannot start this firmware" : meh ? "MultiDeck can start this, with a note" : "Ready for the card: MultiDeck can start this";
+  return {level: bad ? "bad" : meh ? "meh" : "good", head, notes};
+}
+if (typeof module !== "undefined") module.exports = {mdInspect, mdVerdict};
+</script>
+
 <script>
-fetch("manifest.json").then(r => r.json()).then(m => { document.getElementById("v").textContent = "version " + m.version; })
-  .catch(() => { document.getElementById("v").textContent = "not released yet"; });
+const $ = id => document.getElementById(id);
+
+// version from the release manifest; no release yet: no install button
+fetch("manifest.json", {cache: "no-store"}).then(r => { if (!r.ok) throw 0; return r.json(); }).then(m => {
+  $("v").textContent = "version " + m.version;
+  $("dl").setAttribute("download", "multideck-" + m.version + ".bin");
+}).catch(() => {
+  $("v").textContent = "not released yet";
+  const b = $("instBtn");
+  b.textContent = "Not released yet"; b.disabled = true;
+  $("dl").style.display = "none";
+});
+
+// RigDeck for the card (RigDeck's own flasher page, same site)
+fetch("../RigDeck/stable/manifest.json", {cache: "no-store"}).then(r => r.json()).then(m => { $("rdVer").textContent = m.version; })
+  .catch(() => { $("rdBin").href = "https://github.com/wrmichael/RigDeck"; $("rdBin").removeAttribute("download"); });
+$("rdTxt").href = URL.createObjectURL(new Blob(["RigDeck\r\nFT8 / FT4 station, logger and control head.\r\n"], {type: "text/plain"}));
+
+// file check
+const drop = $("drop"), pick = $("pick");
+drop.addEventListener("click", () => pick.click());
+drop.addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); pick.click(); } });
+drop.addEventListener("dragover", e => { e.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", e => { e.preventDefault(); drop.classList.remove("over"); if (e.dataTransfer.files[0]) check(e.dataTransfer.files[0]); });
+pick.addEventListener("change", () => { if (pick.files[0]) check(pick.files[0]); pick.value = ""; });
+
+function esc(s) { return String(s).replace(/[&<>"]/g, c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;"}[c])); }
+async function check(file) {
+  const d = new Uint8Array(await file.arrayBuffer());
+  const o = mdInspect(d), r = mdVerdict(o);
+  if (o.ok && o.hasSha && crypto.subtle) {
+    const h = new Uint8Array(await crypto.subtle.digest("SHA-256", d.subarray(o.appOffset, o.appOffset + o.appLen - 32)));
+    const same = h.every((b, i) => b === o.sha[i]);
+    r.notes.push(same ? ["ok", "Complete and undamaged (its SHA-256 matches)."] : ["bad", "Damaged: its SHA-256 does not match. Download it again."]);
+    if (!same) { r.level = "bad"; r.head = "MultiDeck cannot start this firmware"; }
+  }
+  const rows = [["File", file.name + " (" + (file.size / 1048576).toFixed(2) + " MB" + (o.merged ? ", full-flash image" : o.ok ? ", app image" : "") + ")"]];
+  if (o.ok) {
+    if (o.project) rows.push(["Project", o.project]);
+    if (o.version) rows.push(["Version", o.version]);
+    if (o.idf) rows.push(["ESP-IDF", o.idf]);
+    if (o.date) rows.push(["Built", o.date + " " + o.time]);
+  }
+  $("res").className = "res lv-" + r.level;
+  $("res").style.display = "block";
+  $("resHead").textContent = r.head;
+  $("resTab").innerHTML = rows.map(([k, v]) => "<tr><td>" + esc(k) + "</td><td>" + esc(v) + "</td></tr>").join("");
+  $("resList").innerHTML = r.notes.map(([c, t]) => "<li class=\"" + c + "\">" + esc(t) + "</li>").join("");
+}
 </script>
 </body>
 </html>

@@ -36,6 +36,6 @@ void bootloader_after_init(void)
         esp_rom_delay_us(1000);
     }
     if (held < 30) return;
-    ESP_LOGI(TAG, "BOOT held: back to MultiDeck (otadata cleared)");
+    ESP_LOGW(TAG, "BOOT held: back to MultiDeck (otadata cleared)");   // W: shown at the WARN log level
     if (!bootloader_common_erase_part_type_data("", true)) ESP_LOGE(TAG, "could not clear otadata");
 }

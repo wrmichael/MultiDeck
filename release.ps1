@@ -16,6 +16,7 @@ $ErrorActionPreference = "Continue"   # idf.py and esptool write progress to std
 Set-Location -Path $PSScriptRoot
 $ver = (Get-Content version.txt -TotalCount 1).Trim()
 Write-Host "Building MultiDeck $ver ..." -ForegroundColor Cyan
+& (Join-Path $PSScriptRoot "tools\sync_config.ps1")
 
 idf.py build
 if ($LASTEXITCODE -ne 0) { throw "Build failed" }
@@ -61,3 +62,8 @@ Write-Host "Done: build\$out ($([math]::Round($size/1MB,2)) MB), copied to docs\
 Write-Host ""
 Write-Host "By hand with esptool instead of the flasher page:"
 Write-Host "    python -m esptool --chip esp32p4 write-flash 0x0 build\$out 0x7C0000 build\ota_data_initial.bin"
+Write-Host ""
+Write-Host "To publish it on the flasher page (https://wrmichael.github.io/MultiDeck/):" -ForegroundColor Cyan
+Write-Host "    git add docs version.txt"
+Write-Host "    git commit -m `"Release $ver`""
+Write-Host "    git push"

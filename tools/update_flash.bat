@@ -7,7 +7,7 @@ rem release.bat rewrites docs\ locally; the published copies come from GitHub, s
 del /q docs\firmware\otadata.bin 2>nul
 git checkout -- .
 git pull
-powershell -NoProfile -ExecutionPolicy Bypass -Command ". 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'; Set-Location '%~dp0..'; idf.py flash 2>&1 | Tee-Object -FilePath tools\flash.log"
+powershell -NoProfile -ExecutionPolicy Bypass -Command ". 'C:\Espressif\tools\Microsoft.v6.1.PowerShell_profile.ps1'; Set-Location '%~dp0..'; & '%~dp0sync_config.ps1'; idf.py flash 2>&1 | Tee-Object -FilePath tools\flash.log"
 echo.
 echo Finished. See tools\flash.log
 timeout /t 15
