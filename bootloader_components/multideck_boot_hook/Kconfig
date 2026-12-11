@@ -1,18 +1,26 @@
-menu "MultiDeck return button (bootloader)"
+menu "MultiDeck start (bootloader)"
+
+    config MULTIDECK_START_ON_POWER_ON
+        bool "Start MultiDeck when power comes on (and on RESET)"
+        default y
+        help
+            After power-on, the RESET button or a supply dip, the bootloader starts MultiDeck instead of the
+            last firmware started. A firmware that restarts itself (settings, its own update, a watchdog,
+            a crash) keeps running.
 
     config MULTIDECK_RETURN_GPIO
         int "Button GPIO (pressed = low)"
         default 35
         range 0 54
         help
-            The board's BOOT button is GPIO 35. Held down shortly after a reset, it brings back
-            MultiDeck instead of the last firmware started.
+            For the optional button check below. The board's BOOT button is GPIO 35.
 
     config MULTIDECK_RETURN_WINDOW_MS
-        int "Time after a reset to look for the button (ms)"
-        default 500
+        int "Time after any reset to look for the button (ms, 0 = off)"
+        default 0
         range 0 3000
         help
-            Every start waits this long for the button. 0 turns the button check off.
+            With a value above 0, holding the button shortly after any reset also starts MultiDeck. Every
+            start then waits this long. Off by default: power-on and RESET already start MultiDeck.
 
 endmenu

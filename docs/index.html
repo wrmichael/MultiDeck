@@ -110,11 +110,11 @@ esp-web-install-button:not(:defined) [slot=unsupported],esp-web-install-button:n
   <div class="res" id="res" aria-live="polite"><div class="head" id="resHead"></div><table id="resTab"></table><ul id="resList"></ul></div>
 
   <h2>Getting back to MultiDeck</h2>
-  <p>From any firmware: <b>tap RESET, then straight away press and hold BOOT</b> until MultiDeck appears. Your firmware stays on
-    the board and can be started again from MultiDeck without copying.</p>
-  <p class="note">Holding BOOT <i>while</i> pressing RESET puts the board in USB download mode instead (the screen stays dark):
-    just tap RESET again. Firmware with a "Back to MultiDeck" button (the <a href="https://github.com/wrmichael/MultiDeck/tree/main/components/multideck_return">multideck_return</a>
-    component) can also return without the buttons.</p>
+  <p>MultiDeck comes up <b>every time power comes on</b>: unplug the board and plug it in again, or tap <b>RESET</b>. A firmware
+    that restarts itself (after a settings change or its own update) keeps running. Your firmware stays on the board and can be
+    started again from MultiDeck without copying.</p>
+  <p class="note">Firmware with a "Back to MultiDeck" button (the <a href="https://github.com/wrmichael/MultiDeck/tree/main/components/multideck_return">multideck_return</a>
+    component) can also return without a power cycle.</p>
 
   <h2>Screens</h2>
   <div class="shots">

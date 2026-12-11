@@ -82,9 +82,9 @@ Progress progress() {
     return p;
 }
 const char* returnHint() {
-    return "Back here from any firmware: tap RESET, then at once hold BOOT until MultiDeck appears.";
+    return "Back here from any firmware: switch the power off and on, or tap RESET.";
 }
-std::string fwVersion() { return "1.0.1"; }
+std::string fwVersion() { return "1.0.2"; }
 std::string fwBuilt() { return "Dec 10 2026 21:40"; }
 }  // namespace md
 

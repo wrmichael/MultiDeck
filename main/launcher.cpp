@@ -72,7 +72,7 @@ Progress progress() {
 }
 
 const char* returnHint() {
-    return "Back here from any firmware: tap RESET, then at once hold BOOT until MultiDeck appears.";
+    return "Back here from any firmware: switch the power off and on, or tap RESET.";
 }
 std::string fwVersion() { return esp_app_get_description()->version; }
 std::string fwBuilt() {

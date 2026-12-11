@@ -14,7 +14,8 @@ factory partition and:
 - copies the one you pick into an app slot with a progress bar, checks it, and starts it;
 - keeps the **last two firmware started** on the board: starting one of those again takes no copying, and
   works without the card;
-- comes back when you **tap RESET, then press and hold BOOT** (no PC needed), or when a firmware calls
+- comes back **whenever power comes on**: unplug and plug in again, or tap RESET. A firmware that restarts
+  itself (its own settings or update, a watchdog, a crash) keeps running. A firmware can also call
   `multideck_return()`;
 - has a **web page over Wi-Fi** for putting firmware on the card from a phone or computer: drop `.bin` files on
   it (each is checked in the browser first), name them, delete them, start one, set the home network.
@@ -110,13 +111,16 @@ again when needed.
 
 ## Getting back to MultiDeck
 
-`bootloader_components/multideck_boot_hook` adds a check to the bootloader: for 500 ms after a reset it watches
-the BOOT button (GPIO 35). Held for 30 ms in that window, it blanks `otadata`, and the bootloader starts the
-factory app, MultiDeck. Nothing else is erased.
+`bootloader_components/multideck_boot_hook` adds a check to the bootloader: it looks at why the chip started.
+After a power-on (which includes the board's RESET button, the chip's power-on reset) or a supply dip, it
+blanks `otadata`, and the bootloader starts the factory app, MultiDeck. Nothing else is erased; otadata is only
+erased when it is not blank already, so a power-on that would start MultiDeck anyway writes nothing.
 
-BOOT is also the chip's download-mode strapping pin, so **holding BOOT while releasing RESET enters USB
-download mode** (blank screen): tap RESET again. The window and pin are in `idf.py menuconfig` >
-*MultiDeck return button (bootloader)*.
+Any other reset keeps the firmware that was running: a software restart (MultiDeck starting a firmware, a
+firmware restarting itself after a settings change or its own update), a watchdog or a crash.
+
+Settings in `idf.py menuconfig` > *MultiDeck start (bootloader)*: turn the power-on start off, or turn on the
+older "hold BOOT just after a reset" check (off by default; it delays every start by its window).
 
 Note: this needs MultiDeck's bootloader. Flashing a full-flash image of another firmware over USB replaces
 the bootloader and partition table; put MultiDeck back with its flasher page afterwards.
@@ -168,7 +172,7 @@ The flasher page writes MultiDeck plus a blank `otadata`, and ends before RigDec
 | `main/net.cpp`, `main/web.cpp`, `main/web/` | Wi-Fi (hotspot + home network) and the web page |
 | `components/espressif__esp_hosted` | Wi-Fi chip driver: RigDeck's patched esp_hosted 3.1.0 |
 | `main/logo_font.c` | Audiowide subset (as RigDeck) |
-| `bootloader_components/multideck_boot_hook` | BOOT-after-reset check |
+| `bootloader_components/multideck_boot_hook` | power-on starts MultiDeck (bootloader) |
 | `components/multideck_return` | for other firmware: return to MultiDeck |
 | `test/` | image reader test, PC preview of the interface |
 | `tools/` | Windows helpers as in RigDeck: update & flash, release, serial log capture |
