@@ -426,8 +426,11 @@ static bool copyToSlot(const Entry& en, int slot) {
         if (got != en.sha) {
             ESP_LOGE(TAG, "card read: SHA-256 %s, the image says %s", got.c_str(), en.sha.c_str());
             esp_ota_abort(h);
-            setProgress(Progress::Failed, 0, "The bytes read from the card are not what the file holds (a card read error). "
-                                             "Nothing was started. Try again; if it keeps happening, try another card.");
+            // Seen on hardware: a card that had stored some sectors of the file in the wrong place (the same
+            // wrong bytes on every read, on the board and on a PC). Nothing is selected; the slot is not used.
+            setProgress(Progress::Failed, 0, "The file on the card is damaged: its contents do not match its own SHA-256. Nothing was "
+                                             "started. Copy it to the card again; if that happens again, the card is failing (or "
+                                             "smaller than it claims) and should be replaced.");
             return false;
         }
         ESP_LOGI(TAG, "card read: SHA-256 matches the image");

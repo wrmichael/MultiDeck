@@ -262,6 +262,38 @@ static esp_err_t hUpload(httpd_req_t* req) {
         return fail(req, "422 Unprocessable Entity", "Not kept: " + e);
     }
     std::string project = fi->project, version = fi->version;
+    // Read it back from the card and check its SHA-256: a card that stores data wrongly is caught here, not
+    // when the firmware is started (seen on hardware: a card that put sectors of a file in the wrong place).
+    if (fi->has_sha) {
+        f = fopen(tmp.c_str(), "rb");
+        uint8_t* rb = (uint8_t*)malloc(16 * 1024);
+        bool same = false;
+        if (f && rb && fseek(f, (long)fi->app_offset, SEEK_SET) == 0) {
+            fwi_sha256_t c;
+            fwi_sha256_init(&c);
+            uint32_t left = fi->app_len - 32;
+            bool rdok = true;
+            while (left) {
+                size_t k = std::min<uint32_t>(16 * 1024, left);
+                if (fread(rb, 1, k, f) != k) { rdok = false; break; }
+                fwi_sha256_update(&c, rb, k);
+                left -= k;
+            }
+            uint8_t d[32];
+            fwi_sha256_final(&c, d);
+            same = rdok && memcmp(d, fi->sha256, 32) == 0;
+        }
+        if (f) fclose(f);
+        free(rb);
+        if (!same) {
+            free(fi);
+            remove(tmp.c_str());
+            ESP_LOGE(TAG, "upload of %s: read back from the card, its SHA-256 does not match", name.c_str());
+            return fail(req, "500 Internal Server Error",
+                        "The card did not store the file correctly (read back, it does not match). The card may be failing "
+                        "or smaller than it claims; try another card.");
+        }
+    }
     free(fi);
     remove(fin.c_str());                                  // FAT rename does not replace
     if (rename(tmp.c_str(), fin.c_str()) != 0) { remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Could not rename the upload."); }
