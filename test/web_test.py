@@ -40,6 +40,7 @@ async def main(bins):
         msg = await (await rd.query_selector("span[id^=fm]")).inner_text()
         print("     upload:", msg)
         check("on the card" in msg, "upload reported done")
+        check("sent or written again" in msg, "damaged pieces were sent again")
         check(filecmp.cmp(bins[0], CARD + "/RigDeck.bin", shallow=False), "file on the card is byte-identical")
         check(open(CARD + "/RigDeck.txt").read().startswith("RigDeck\nFT8"), "name file written")
         await pg.wait_for_timeout(500)

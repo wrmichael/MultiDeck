@@ -2,13 +2,15 @@
 """Pretend board for the web page (main/web/index.html): the same API as main/web.cpp, files kept in a folder.
     python3 test/web_mock.py [port] [folder]      then open http://localhost:8766/
 Used by test/web_test.py; also handy for working on the page without a board."""
-import json, os, re, sys, time, urllib.parse
+import json, os, re, sys, time, urllib.parse, zlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8766
 DIR = sys.argv[2] if len(sys.argv) > 2 else "/tmp/md_card"
 os.makedirs(DIR, exist_ok=True)
+UP = {}
+DAMAGE_ONCE = {32768, 98304}                         # these pieces "arrive damaged" the first time (to test the resend)
 state = {"v": 1, "launch": None, "launchAt": 0, "ssid": "AC9HP-shack", "source": "RigDeck's settings"}
 GOOD = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._()+-]*\.bin$", re.I)
 
@@ -73,11 +75,18 @@ class H(BaseHTTPRequestHandler):
         p = urllib.parse.urlparse(self.path).path
         n = self.q().get("name", "")
         body = self.rfile.read(int(self.headers.get("Content-Length", 0) or 0))
-        if p == "/api/upload":
+        if p == "/api/piece":
+            q = self.q(); off, total, crc = int(q["off"]), int(q["total"]), int(q["crc"])
             if not GOOD.match(n): return self.send(400, {"ok": False, "error": "Bad file name."})
-            if len(body) < 300: return self.send(400, {"ok": False, "error": "The file is too small to be firmware."})
-            open(os.path.join(DIR, n), "wb").write(body); state["v"] += 1
-            return self.send(200, {"ok": True, "message": n + " is on the card."})
+            if off in DAMAGE_ONCE:
+                DAMAGE_ONCE.discard(off); body = bytes([body[0] ^ 1]) + body[1:]
+            if zlib.crc32(body) != crc: state["damaged"] = state.get("damaged", 0) + 1; return self.send(200, {"ok": False, "retry": True, "error": "damaged on the way"})
+            if off == 0: UP[n] = bytearray()
+            if off != len(UP.get(n, b"")): return self.send(409, {"ok": False, "error": "Pieces out of order."})
+            UP[n] += body
+            if len(UP[n]) < total: return self.send(200, {"ok": True})
+            open(os.path.join(DIR, n), "wb").write(UP.pop(n)); state["v"] += 1
+            return self.send(200, {"ok": True, "message": n + " is on the card." + (" (%d pieces had to be sent or written again.)" % state.get("damaged", 0) if state.get("damaged") else "")})
         if p == "/api/name":
             t = os.path.join(DIR, n[:-4] + ".txt")
             if body.strip(): open(t, "wb").write(body.strip() + b"\n")

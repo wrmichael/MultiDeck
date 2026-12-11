@@ -5,7 +5,8 @@
 //   GET  /                     the page (main/web/index.html)          GET /fwcheck.js, /font.ttf
 //   GET  /api/status           card, Wi-Fi, firmware list (as the screen shows it)
 //   GET  /api/state            small: change counter, copy progress, Wi-Fi (the page polls it)
-//   POST /api/upload?name=X    body: the .bin. Written as firmware/.up-X, checked, then renamed to X
+//   POST /api/piece?name=X&off=N&total=T&crc=C   body: 32 kB of the .bin, in order (see hPiece). Written as
+//                              firmware/.up-X, checked, renamed to X when the last piece is in
 //   POST /api/name?name=X      body: name file text (first line title, then description); empty removes it
 //   POST /api/delete?name=X    removes X and its name file
 //   POST /api/start?name=X     starts X on the board (name "slot:0" / "slot:1": firmware only on the board)
@@ -27,6 +28,9 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_rom_crc.h"
+#include "esp_timer.h"
+#include <unistd.h>
 #include "sdkconfig.h"
 
 static const char* TAG = "web";
@@ -132,7 +136,6 @@ static size_t fileRead(void* ctx, uint32_t off, void* buf, size_t n) {
     if (fseek(f, (long)off, SEEK_SET) != 0) return 0;
     return fread(buf, 1, n, f);
 }
-struct BusyCard { BusyCard() { md::cardBusy(true); } ~BusyCard() { md::cardBusy(false); } };
 
 // ---- pages ----------------------------------------------------------------------------------------
 static esp_err_t hIndex(httpd_req_t* req) {
@@ -207,68 +210,72 @@ static esp_err_t hStatus(httpd_req_t* req) {
 }
 
 // ---- changes --------------------------------------------------------------------------------------
-static esp_err_t hUpload(httpd_req_t* req) {
-    std::string name = param(req, "name");
-    if (!goodName(name)) return fail(req, "400 Bad Request", "Use a plain file name ending in .bin (letters, digits, space . _ - ( ) +).");
-    if (!haveCard()) return fail(req, "503 Service Unavailable", "There is no microSD card in the board.");
-    if (md::launching()) return fail(req, "409 Conflict", "The board is starting a firmware right now.");
-    size_t len = req->content_len;
-    if (len < 300) return fail(req, "400 Bad Request", "The file is too small to be firmware.");
-    if (len > MAX_UPLOAD) return fail(req, "413 Payload Too Large", "The file is too big (16 MB at most).");
-    uint64_t total = 0, freeb = 0;
-    sdcard_space(&total, &freeb);
-    struct stat st;
-    uint64_t old = stat(fwPath(name).c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
-    if (freeb + old < len + 256 * 1024) return fail(req, "507 Insufficient Storage", "Not enough room on the card.");
+// ---- upload in pieces --------------------------------------------------------------------------------
+// POST /api/piece?name=X&off=N&total=T&crc=C, body: up to 32 kB of the file. As RigDeck's uploads: on this board
+// data can arrive damaged over Wi-Fi even though TCP accepted it (seen on hardware: whole sectors of a phone
+// upload were bytes from 16 kB earlier in the file). So each piece is
+//   1. checked with its CRC-32 on arrival: damaged -> {"retry":true}, the page sends it again;
+//   2. written to firmware/.up-X, read back from the card and checked again: different -> written again
+//      (up to 3 times; the log says which of the two happened);
+// and the finished file is checked as a whole (image layout, SHA-256 read back) before it is renamed to X.
+static const size_t PIECE = 32 * 1024;
+struct UpSession {
+    bool active = false;
+    std::string name, tmp;
+    FILE* f = nullptr;
+    uint32_t total = 0, written = 0;
+    int64_t lastUs = 0;
+    int badRx = 0, badCard = 0;
+};
+static UpSession s_up;
 
-    BusyCard busy;
-    mkdir(CONFIG_MULTIDECK_FW_DIR, 0777);
-    std::string tmp = fwPath(".up-" + name), fin = fwPath(name);
-    FILE* f = fopen(tmp.c_str(), "wb");
-    if (!f) return fail(req, "500 Internal Server Error", "Could not write to the card.");
-    const size_t BUF = 16 * 1024;
-    char* buf = (char*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
-    if (!buf) buf = (char*)malloc(BUF);
-    if (!buf) { fclose(f); remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Out of memory."); }
-    size_t got = 0;
-    int timeouts = 0;
-    bool good = true;
-    std::string why;
-    while (got < len) {
-        int r = httpd_req_recv(req, buf, std::min(BUF, len - got));
-        if (r == HTTPD_SOCK_ERR_TIMEOUT) { if (++timeouts > 3) { good = false; why = "The upload stopped."; break; } continue; }
-        if (r <= 0) { good = false; why = "The connection was lost during the upload."; break; }
-        timeouts = 0;
-        if (fwrite(buf, 1, (size_t)r, f) != (size_t)r) { good = false; why = "Writing to the card failed (is it full or locked?)."; break; }
-        got += (size_t)r;
-    }
-    free(buf);
-    if (fclose(f) != 0 && good) { good = false; why = "Writing to the card failed."; }
-    if (!good) {
-        remove(tmp.c_str());
-        ESP_LOGW(TAG, "upload of %s failed: %s", name.c_str(), why.c_str());
-        return fail(req, "500 Internal Server Error", why);
-    }
-    // the same check as the screen makes
+static void upAbort(const char* why) {
+    if (!s_up.active) return;
+    if (s_up.f) fclose(s_up.f);
+    remove(s_up.tmp.c_str());
+    ESP_LOGW(TAG, "upload of %s stopped at %u of %u bytes: %s", s_up.name.c_str(), (unsigned)s_up.written, (unsigned)s_up.total, why);
+    s_up = UpSession();
+    md::cardBusy(false);
+}
+static bool uintParam(httpd_req_t* req, const char* key, uint32_t& out) {
+    std::string v = param(req, key);
+    if (v.empty() || v.size() > 10) return false;
+    char* end = nullptr;
+    unsigned long x = strtoul(v.c_str(), &end, 10);
+    if (!end || *end) return false;
+    out = (uint32_t)x;
+    return true;
+}
+static esp_err_t retry(httpd_req_t* req, const std::string& why) {
+    return sendJson(req, "{\"ok\":false,\"retry\":true,\"error\":" + js(why) + "}");
+}
+
+// The whole file is on the card as .up-X: check it as the screen will, read it back for its SHA-256, rename.
+static esp_err_t upFinish(httpd_req_t* req) {
+    std::string name = s_up.name, tmp = s_up.tmp, fin = fwPath(name);
+    uint32_t len = s_up.total;
+    int badRx = s_up.badRx, badCard = s_up.badCard;
+    bool closed = fclose(s_up.f) == 0;
+    s_up.f = nullptr;
+    s_up = UpSession();
+    md::cardBusy(false);
+    if (!closed) { remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Writing to the card failed."); }
     fwi_info_t* fi = (fwi_info_t*)malloc(sizeof(fwi_info_t));
-    f = fi ? fopen(tmp.c_str(), "rb") : nullptr;
+    FILE* f = fi ? fopen(tmp.c_str(), "rb") : nullptr;
     if (!f) { free(fi); remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Could not read the upload back."); }
-    fwi_inspect(fileRead, f, (uint32_t)len, fi);
-    fclose(f);
+    fwi_inspect(fileRead, f, len, fi);
     if (!fi->ok) {
+        fclose(f);
         std::string e = fi->error;
         free(fi);
         remove(tmp.c_str());
         return fail(req, "422 Unprocessable Entity", "Not kept: " + e);
     }
-    std::string project = fi->project, version = fi->version;
-    // Read it back from the card and check its SHA-256: a card that stores data wrongly is caught here, not
-    // when the firmware is started (seen on hardware: a card that put sectors of a file in the wrong place).
+    bool same = true;
     if (fi->has_sha) {
-        f = fopen(tmp.c_str(), "rb");
         uint8_t* rb = (uint8_t*)malloc(16 * 1024);
-        bool same = false;
-        if (f && rb && fseek(f, (long)fi->app_offset, SEEK_SET) == 0) {
+        same = false;
+        if (rb && fseek(f, (long)fi->app_offset, SEEK_SET) == 0) {
             fwi_sha256_t c;
             fwi_sha256_init(&c);
             uint32_t left = fi->app_len - 32;
@@ -283,23 +290,104 @@ static esp_err_t hUpload(httpd_req_t* req) {
             fwi_sha256_final(&c, d);
             same = rdok && memcmp(d, fi->sha256, 32) == 0;
         }
-        if (f) fclose(f);
         free(rb);
-        if (!same) {
-            free(fi);
-            remove(tmp.c_str());
-            ESP_LOGE(TAG, "upload of %s: read back from the card, its SHA-256 does not match", name.c_str());
-            return fail(req, "500 Internal Server Error",
-                        "The card did not store the file correctly (read back, it does not match). The card may be failing "
-                        "or smaller than it claims; try another card.");
-        }
     }
+    fclose(f);
+    std::string project = fi->project, version = fi->version;
     free(fi);
+    if (!same) {
+        remove(tmp.c_str());
+        ESP_LOGE(TAG, "upload of %s: every piece checked, but the whole file's SHA-256 does not match", name.c_str());
+        return fail(req, "500 Internal Server Error", "The file on the card does not match its own SHA-256 after the upload. "
+                                                      "Try again; the board's log has the details.");
+    }
     remove(fin.c_str());                                  // FAT rename does not replace
     if (rename(tmp.c_str(), fin.c_str()) != 0) { remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Could not rename the upload."); }
-    ESP_LOGI(TAG, "uploaded %s (%u bytes, %s %s)", name.c_str(), (unsigned)len, project.c_str(), version.c_str());
+    ESP_LOGI(TAG, "uploaded %s (%u bytes, %s %s); pieces damaged on arrival %d, rewritten on the card %d", name.c_str(),
+             (unsigned)len, project.c_str(), version.c_str(), badRx, badCard);
     md::catalogChanged();
-    return ok(req, name + " is on the card.");
+    std::string msg = name + " is on the card.";
+    if (badRx || badCard)
+        msg += " (" + std::to_string(badRx + badCard) + " piece" + (badRx + badCard == 1 ? "" : "s") + " had to be sent or written again.)";
+    return ok(req, msg);
+}
+
+static esp_err_t hPiece(httpd_req_t* req) {
+    std::string name = param(req, "name");
+    uint32_t off = 0, total = 0, crc = 0;
+    if (!goodName(name)) return fail(req, "400 Bad Request", "Use a plain file name ending in .bin (letters, digits, space . _ - ( ) +).");
+    if (!uintParam(req, "off", off) || !uintParam(req, "total", total) || !uintParam(req, "crc", crc))
+        return fail(req, "400 Bad Request", "Bad piece.");
+    size_t n = req->content_len;
+    if (n == 0 || n > PIECE || off + n > total) return fail(req, "400 Bad Request", "Bad piece size.");
+    if (s_up.active && esp_timer_get_time() - s_up.lastUs > 240000000LL) upAbort("nothing arrived for 4 minutes");
+
+    static uint8_t* piece = nullptr;                      // in PSRAM, kept for later uploads
+    static uint8_t* back = nullptr;
+    if (!piece) piece = (uint8_t*)heap_caps_malloc(PIECE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!back) back = (uint8_t*)heap_caps_malloc(PIECE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!piece || !back) return fail(req, "500 Internal Server Error", "Out of memory.");
+    size_t got = 0;
+    int timeouts = 0;
+    while (got < n) {
+        int r = httpd_req_recv(req, (char*)piece + got, n - got);
+        if (r == HTTPD_SOCK_ERR_TIMEOUT) { if (++timeouts > 3) return retry(req, "piece interrupted"); continue; }
+        if (r <= 0) return ESP_FAIL;                      // connection gone: the page sends the piece again
+        got += (size_t)r;
+    }
+    uint32_t c = esp_rom_crc32_le(0, piece, n);
+    if (c != crc) {
+        if (s_up.active) s_up.badRx++;
+        ESP_LOGW(TAG, "upload %s: piece at %u (%u bytes) arrived damaged (CRC %08x, expected %08x); asking again", name.c_str(),
+                 (unsigned)off, (unsigned)n, (unsigned)c, (unsigned)crc);
+        return retry(req, "damaged on the way");
+    }
+
+    if (off == 0) {                                       // first piece: start (a new upload replaces an unfinished one)
+        if (s_up.active) upAbort("a new upload started");
+        if (!haveCard()) return fail(req, "503 Service Unavailable", "There is no microSD card in the board.");
+        if (md::launching()) return fail(req, "409 Conflict", "The board is starting a firmware right now.");
+        if (total < 300) return fail(req, "400 Bad Request", "The file is too small to be firmware.");
+        if (total > MAX_UPLOAD) return fail(req, "413 Payload Too Large", "The file is too big (16 MB at most).");
+        uint64_t tot = 0, freeb = 0;
+        sdcard_space(&tot, &freeb);
+        struct stat st;
+        uint64_t old = stat(fwPath(name).c_str(), &st) == 0 ? (uint64_t)st.st_size : 0;
+        if (freeb + old < (uint64_t)total + 256 * 1024) return fail(req, "507 Insufficient Storage", "Not enough room on the card.");
+        mkdir(CONFIG_MULTIDECK_FW_DIR, 0777);
+        s_up.tmp = fwPath(".up-" + name);
+        s_up.f = fopen(s_up.tmp.c_str(), "wb+");
+        if (!s_up.f) { s_up = UpSession(); return fail(req, "500 Internal Server Error", "Could not write to the card."); }
+        s_up.active = true;
+        s_up.name = name;
+        s_up.total = total;
+        md::cardBusy(true);
+        ESP_LOGI(TAG, "upload %s: %u bytes in pieces", name.c_str(), (unsigned)total);
+    }
+    if (!s_up.active || name != s_up.name || total != s_up.total) return fail(req, "409 Conflict", "No upload of this file in progress. Start again.");
+    s_up.lastUs = esp_timer_get_time();
+    if (off + n <= s_up.written) return ok(req, "already have it");     // a resend of a piece already kept
+    if (off != s_up.written) { upAbort("pieces out of order"); return fail(req, "409 Conflict", "Pieces out of order. Start again."); }
+
+    bool stored = false;
+    for (int attempt = 1; attempt <= 3 && !stored; attempt++) {
+        bool w = fseek(s_up.f, (long)off, SEEK_SET) == 0 && fwrite(piece, 1, n, s_up.f) == n && fflush(s_up.f) == 0 &&
+                 fsync(fileno(s_up.f)) == 0;
+        bool r = w && fseek(s_up.f, (long)off, SEEK_SET) == 0 && fread(back, 1, n, s_up.f) == n;
+        stored = r && memcmp(piece, back, n) == 0;
+        if (!stored) {
+            s_up.badCard++;
+            size_t i = 0;
+            if (r) while (i < n && piece[i] == back[i]) i++;
+            ESP_LOGW(TAG, "upload %s: piece at %u %s (attempt %d)%s", name.c_str(), (unsigned)off,
+                     !w ? "could not be written" : !r ? "could not be read back" : "read back from the card differs", attempt,
+                     r && w ? (" from +" + std::to_string(i)).c_str() : "");
+        }
+    }
+    if (!stored) { upAbort("the card did not keep a piece"); return fail(req, "500 Internal Server Error", "The card did not store the file correctly, three times. The board's log has the details."); }
+    s_up.written += n;
+    if (s_up.written < s_up.total) return sendJson(req, "{\"ok\":true}");
+    return upFinish(req);
 }
 
 static esp_err_t hName(httpd_req_t* req) {
@@ -372,7 +460,7 @@ void web_start() {
         {"/log.txt", HTTP_GET, hLog, nullptr},
         {"/api/status", HTTP_GET, hStatus, nullptr},
         {"/api/state", HTTP_GET, hState, nullptr},
-        {"/api/upload", HTTP_POST, hUpload, nullptr},
+        {"/api/piece", HTTP_POST, hPiece, nullptr},
         {"/api/name", HTTP_POST, hName, nullptr},
         {"/api/delete", HTTP_POST, hDelete, nullptr},
         {"/api/start", HTTP_POST, hStart, nullptr},

@@ -52,8 +52,12 @@ firmware these boards ship with (docs, tests and examples left out).
 ![The web page](docs/img/web-upload.png)
 
 The page (`main/web/index.html`, `fwcheck.js`) is built into the firmware, so it works on the hotspot without
-internet. Uploads go to `firmware/.up-<name>` first and are renamed when complete and readable, so a broken
-upload never shows up as a tile. The screen lists new files at once. There is no password on the page: anyone
+internet. Uploads go in 32 kB pieces with a CRC-32 each, as RigDeck's: on this board data can arrive damaged over
+Wi-Fi although TCP accepted it (first hardware test: a phone upload had whole sectors holding bytes from 16 kB
+earlier in the file). A damaged piece is sent again; each piece is read back from the card before the next; the
+finished file (`firmware/.up-<name>`) is checked as a whole (layout and SHA-256) and only then renamed, so a
+broken upload never shows up as a tile. A file that looks unreadable in the list is read again before it is
+marked "can't start", and a copy whose card data does not hash right is read again (3 tries). The screen lists new files at once. There is no password on the page: anyone
 on the hotspot or the home network can add or delete files on the card (not flash anything without a tap on
 "Start").
 
@@ -62,7 +66,7 @@ recent log); the page's **Download the log** button (`/log.txt`) saves it, no se
 fails its check, MultiDeck logs why: the bytes read from the card are hashed on the way (a card read error is
 caught before anything is selected), and after a failed check the flash is compared with the file block by block.
 
-API (main/web.cpp): `GET /log.txt`, `GET /api/status`, `GET /api/state`, `POST /api/upload?name=` (body: the file),
+API (main/web.cpp): `GET /log.txt`, `GET /api/status`, `GET /api/state`, `POST /api/piece?name=&off=&total=&crc=` (32 kB pieces with CRC-32),
 `/api/name?name=` (body: title line + description), `/api/delete?name=`, `/api/start?name=`, `/api/wifi` (form).
 
 ## Notes

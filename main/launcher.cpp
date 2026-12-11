@@ -251,13 +251,26 @@ void scan(Catalog& outParam, bool remount) {
                 struct stat st;
                 if (stat(e.path.c_str(), &st) != 0 || !S_ISREG(st.st_mode)) continue;
                 e.fileSize = (uint32_t)st.st_size;
-                FILE* f = fopen(e.path.c_str(), "rb");
-                if (!f) continue;
-                setvbuf(f, nullptr, _IOFBF, 1024);
                 fwi_info_t* fi = (fwi_info_t*)malloc(sizeof(fwi_info_t));
-                if (!fi) { fclose(f); continue; }
-                fwi_inspect(fileRead, f, e.fileSize, fi);
-                fclose(f);
+                if (!fi) continue;
+                // A file that looks unreadable is read again before it is marked "can't start": on this board a card
+                // read can come back wrong while Wi-Fi is busy (seen on hardware: a good file shown as unreadable).
+                bool opened = false;
+                for (int attempt = 1; attempt <= 3; attempt++) {
+                    FILE* f = fopen(e.path.c_str(), "rb");
+                    if (!f) break;
+                    opened = true;
+                    setvbuf(f, nullptr, _IOFBF, 1024);
+                    fwi_inspect(fileRead, f, e.fileSize, fi);
+                    fclose(f);
+                    if (fi->ok) {
+                        if (attempt > 1) ESP_LOGW(TAG, "%s: read correctly on try %d", n, attempt);
+                        break;
+                    }
+                    ESP_LOGW(TAG, "%s: %s (try %d of 3)", n, fi->error, attempt);
+                    vTaskDelay(pdMS_TO_TICKS(50));
+                }
+                if (!opened) { free(fi); continue; }
                 e.title = e.file.substr(0, e.file.size() - 4);
                 if (!fi->ok) {
                     e.problem = fi->error;
@@ -371,7 +384,8 @@ static std::string compareWithFlash(const Entry& en, const esp_partition_t* part
     return out;
 }
 
-static bool copyToSlot(const Entry& en, int slot) {
+enum CopyResult { CopyOk, CopyFailed, CopyCardMismatch };
+static CopyResult copyToSlot(const Entry& en, int slot, int attempt) {
     const esp_partition_t* part = slotPart(slot);
     {
         std::lock_guard<std::mutex> l(s_slotMx);
@@ -382,11 +396,11 @@ static bool copyToSlot(const Entry& en, int slot) {
     ESP_LOGI(TAG, "copy %s: %u bytes from 0x%x in the file to %s (0x%x); %s image; chip v%u.%u", en.file.c_str(), (unsigned)en.appLen,
              (unsigned)en.appOffset, part->label, (unsigned)part->address, en.merged ? "full-flash" : "app", (unsigned)(rev / 100), (unsigned)(rev % 100));
     FILE* f = fopen(en.path.c_str(), "rb");
-    if (!f) { setProgress(Progress::Failed, 0, "Could not open " + en.file + " on the card."); return false; }
+    if (!f) { setProgress(Progress::Failed, 0, "Could not open " + en.file + " on the card."); return CopyFailed; }
     const size_t BUF = 32 * 1024;
     uint8_t* buf = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     if (!buf) buf = (uint8_t*)malloc(BUF);
-    if (!buf) { fclose(f); setProgress(Progress::Failed, 0, "Out of memory."); return false; }
+    if (!buf) { fclose(f); setProgress(Progress::Failed, 0, "Out of memory."); return CopyFailed; }
     setvbuf(f, nullptr, _IONBF, 0);                        // straight into the DMA buffer
     esp_ota_handle_t h = 0;
     setProgress(Progress::Erasing, 0, "Preparing slot " + std::string(part->label) + " ...");
@@ -417,7 +431,7 @@ static bool copyToSlot(const Entry& en, int slot) {
         if (progress().phase != Progress::Failed)
             setProgress(Progress::Failed, 0, std::string("Writing to flash failed (") + esp_err_to_name(err) + "). Nothing was started.");
         ESP_LOGE(TAG, "copy stopped at %u of %u bytes (%s)", (unsigned)done, (unsigned)en.appLen, esp_err_to_name(err));
-        return false;
+        return CopyFailed;
     }
     if (hashed) {
         uint8_t d[32];
@@ -426,12 +440,15 @@ static bool copyToSlot(const Entry& en, int slot) {
         if (got != en.sha) {
             ESP_LOGE(TAG, "card read: SHA-256 %s, the image says %s", got.c_str(), en.sha.c_str());
             esp_ota_abort(h);
+            if (attempt < 3) {
+                setProgress(Progress::Copying, 0, "Reading the card again (try " + std::to_string(attempt + 1) + " of 3) ...");
+                return CopyCardMismatch;
+            }
             // Seen on hardware: a card that had stored some sectors of the file in the wrong place (the same
             // wrong bytes on every read, on the board and on a PC). Nothing is selected; the slot is not used.
-            setProgress(Progress::Failed, 0, "The file on the card is damaged: its contents do not match its own SHA-256. Nothing was "
-                                             "started. Copy it to the card again; if that happens again, the card is failing (or "
-                                             "smaller than it claims) and should be replaced.");
-            return false;
+            setProgress(Progress::Failed, 0, "Read three times, the file on the card never matched its own SHA-256. Nothing was "
+                                             "started. Put the file on the card again (the board's log has the details).");
+            return CopyFailed;
         }
         ESP_LOGI(TAG, "card read: SHA-256 matches the image");
     }
@@ -442,10 +459,10 @@ static bool copyToSlot(const Entry& en, int slot) {
         std::string why = compareWithFlash(en, part);
         setProgress(Progress::Failed, 0, std::string("The copied firmware failed its check (") + esp_err_to_name(err) + "). " + why +
                                              " Board log: the web page's \"Download the log\".");
-        return false;
+        return CopyFailed;
     }
     ESP_LOGI(TAG, "copy checked: %s is ready", part->label);
-    return true;
+    return CopyOk;
 }
 
 static void launchTask(void* arg) {
@@ -460,7 +477,12 @@ static void launchTask(void* arg) {
         }
         int lastSlot = nvsLastSlot();
         slot = !valid[0] ? 0 : !valid[1] ? 1 : (lastSlot == 0 ? 1 : 0);
-        if (copyToSlot(*en, slot)) startSlot(slot, en->sha, en->title);
+        CopyResult r = CopyCardMismatch;
+        for (int attempt = 1; attempt <= 3 && r == CopyCardMismatch; attempt++) {
+            if (attempt > 1) ESP_LOGW(TAG, "card read did not match; reading it again (try %d of 3)", attempt);
+            r = copyToSlot(*en, slot, attempt);
+        }
+        if (r == CopyOk) startSlot(slot, en->sha, en->title);
     } else {
         startSlot(slot, en->sha, en->title);
     }
