@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "esp_ota_ops.h"
 #include "nvs_flash.h"
+#include "consolelog.h"
 #include "launcher.h"
 #include "net.h"
 #include "ui.h"
@@ -18,6 +19,7 @@ extern "C" void* lv_malloc_core(size_t size);
 void* volatile g_keepLvMem = (void*)&lv_malloc_core;
 
 extern "C" void app_main(void) {
+    consolelog_start();                                 // the log for the web page's /log.txt
     // The NVS partition is shared with every firmware started from here. MultiDeck never erases it:
     // if it cannot be opened, MultiDeck just does not remember the last firmware.
     esp_err_t err = nvs_flash_init();

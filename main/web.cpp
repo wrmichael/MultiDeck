@@ -10,6 +10,8 @@
 //   POST /api/delete?name=X    removes X and its name file
 //   POST /api/start?name=X     starts X on the board (name "slot:0" / "slot:1": firmware only on the board)
 //   POST /api/wifi             form: ssid, pass. MultiDeck's own home-network setting ("" = hotspot only)
+//   GET  /log.txt              the board's log (last 128 kB), to download
+#include "consolelog.h"
 #include "fwimage.h"
 #include "launcher.h"
 #include "net.h"
@@ -147,6 +149,23 @@ static esp_err_t hFont(httpd_req_t* req) {
     httpd_resp_set_type(req, "font/ttf");
     httpd_resp_set_hdr(req, "Cache-Control", "max-age=86400");
     return httpd_resp_send(req, (const char*)audiowide_call_ttf, audiowide_call_ttf_len);
+}
+
+// The board's log (consolelog.c), as a file to download: for troubleshooting without a serial cable.
+static esp_err_t hLog(httpd_req_t* req) {
+    char* buf = (char*)heap_caps_malloc(CONSOLELOG_SIZE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!buf) return fail(req, "500 Internal Server Error", "Out of memory.");
+    size_t n = consolelog_copy(buf, CONSOLELOG_SIZE);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"multideck-log.txt\"");
+    std::string head = "MultiDeck " + md::fwVersion() + ": the last " + std::to_string(n / 1024) + " kB of the board's log\n\n";
+    esp_err_t r = httpd_resp_send_chunk(req, head.data(), head.size());
+    for (size_t off = 0; r == ESP_OK && off < n; off += 4096)
+        r = httpd_resp_send_chunk(req, buf + off, std::min<size_t>(4096, n - off));
+    free(buf);
+    if (r == ESP_OK) r = httpd_resp_send_chunk(req, nullptr, 0);
+    return r;
 }
 
 static std::string progressJson() {
@@ -318,6 +337,7 @@ void web_start() {
         {"/", HTTP_GET, hIndex, nullptr},
         {"/fwcheck.js", HTTP_GET, hJs, nullptr},
         {"/font.ttf", HTTP_GET, hFont, nullptr},
+        {"/log.txt", HTTP_GET, hLog, nullptr},
         {"/api/status", HTTP_GET, hStatus, nullptr},
         {"/api/state", HTTP_GET, hState, nullptr},
         {"/api/upload", HTTP_POST, hUpload, nullptr},

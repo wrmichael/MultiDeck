@@ -57,7 +57,12 @@ upload never shows up as a tile. The screen lists new files at once. There is no
 on the hotspot or the home network can add or delete files on the card (not flash anything without a tap on
 "Start").
 
-API (main/web.cpp): `GET /api/status`, `GET /api/state`, `POST /api/upload?name=` (body: the file),
+**Board log:** MultiDeck keeps the last 128 kB of its console log in memory (`main/consolelog.c`, as RigDeck's
+recent log); the page's **Download the log** button (`/log.txt`) saves it, no serial cable needed. When a copy
+fails its check, MultiDeck logs why: the bytes read from the card are hashed on the way (a card read error is
+caught before anything is selected), and after a failed check the flash is compared with the file block by block.
+
+API (main/web.cpp): `GET /log.txt`, `GET /api/status`, `GET /api/state`, `POST /api/upload?name=` (body: the file),
 `/api/name?name=` (body: title line + description), `/api/delete?name=`, `/api/start?name=`, `/api/wifi` (form).
 
 ## Notes

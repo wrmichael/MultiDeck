@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <atomic>
 #include <cctype>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
@@ -323,6 +324,53 @@ static void startSlot(int slot, const std::string& sha, const std::string& title
     esp_restart();
 }
 
+// After a copy that failed its check: is what is in flash the same as the file? Logs where they differ
+// (for the web page's log), and returns a sentence for the screen.
+static std::string compareWithFlash(const Entry& en, const esp_partition_t* part) {
+    FILE* f = fopen(en.path.c_str(), "rb");
+    uint8_t* a = (uint8_t*)malloc(4096);
+    uint8_t* b = (uint8_t*)malloc(4096);
+    std::string out = "The flash could not be compared with the file.";
+    if (f && a && b && fseek(f, (long)en.appOffset, SEEK_SET) == 0) {
+        uint32_t badBlocks = 0, first = UINT32_MAX;
+        fwi_sha256_t flashSha;
+        fwi_sha256_init(&flashSha);
+        bool readOk = true;
+        for (uint32_t off = 0; off < en.appLen; off += 4096) {
+            size_t n = std::min<uint32_t>(4096, en.appLen - off);
+            if (fread(a, 1, n, f) != n) { readOk = false; break; }
+            if (esp_partition_read(part, off, b, n) != ESP_OK) { readOk = false; break; }
+            size_t hashN = off + n > en.appLen - 32 ? (en.appLen - 32 > off ? en.appLen - 32 - off : 0) : n;
+            fwi_sha256_update(&flashSha, b, hashN);
+            if (memcmp(a, b, n) != 0) {
+                size_t i = 0;
+                while (a[i] == b[i]) i++;
+                if (badBlocks < 4)
+                    ESP_LOGE(TAG, "flash differs from the file at 0x%06x (+0x%06x in the slot): file %02x %02x %02x %02x, flash %02x %02x %02x %02x",
+                             (unsigned)(en.appOffset + off + i), (unsigned)(off + i), a[i], a[i + 1 < n ? i + 1 : i], a[i + 2 < n ? i + 2 : i],
+                             a[i + 3 < n ? i + 3 : i], b[i], b[i + 1 < n ? i + 1 : i], b[i + 2 < n ? i + 2 : i], b[i + 3 < n ? i + 3 : i]);
+                if (first == UINT32_MAX) first = off + i;
+                badBlocks++;
+            }
+        }
+        uint8_t d[32];
+        fwi_sha256_final(&flashSha, d);
+        ESP_LOGW(TAG, "flash: %u of %u 4 kB blocks differ from the file; SHA-256 of the flash %s, the image says %s", (unsigned)badBlocks,
+                 (unsigned)((en.appLen + 4095) / 4096), hex(d, 32).c_str(), en.sha.c_str());
+        if (!readOk) out = "Reading back for a comparison failed.";
+        else if (badBlocks) {
+            char m[160];
+            snprintf(m, sizeof m, "The copy in flash differs from the file in %u places (first at 0x%x): the copy went wrong, not the file.",
+                     (unsigned)badBlocks, (unsigned)first);
+            out = m;
+        } else out = "The copy in flash is the same as the file, so the file itself was refused. The board's log says why.";
+    }
+    if (f) fclose(f);
+    free(a);
+    free(b);
+    return out;
+}
+
 static bool copyToSlot(const Entry& en, int slot) {
     const esp_partition_t* part = slotPart(slot);
     {
@@ -330,6 +378,9 @@ static bool copyToSlot(const Entry& en, int slot) {
         s_slotsRead = false;                            // this slot is about to change: hash again next time
         s_slots[slot] = SlotInfo();
     }
+    uint32_t rev = efuse_hal_chip_revision();
+    ESP_LOGI(TAG, "copy %s: %u bytes from 0x%x in the file to %s (0x%x); %s image; chip v%u.%u", en.file.c_str(), (unsigned)en.appLen,
+             (unsigned)en.appOffset, part->label, (unsigned)part->address, en.merged ? "full-flash" : "app", (unsigned)(rev / 100), (unsigned)(rev % 100));
     FILE* f = fopen(en.path.c_str(), "rb");
     if (!f) { setProgress(Progress::Failed, 0, "Could not open " + en.file + " on the card."); return false; }
     const size_t BUF = 32 * 1024;
@@ -343,10 +394,15 @@ static bool copyToSlot(const Entry& en, int slot) {
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h);
     bool ok = err == ESP_OK && fseek(f, (long)en.appOffset, SEEK_SET) == 0;
     uint32_t done = 0;
+    // The bytes read from the card are hashed on the way: they must give the image's own SHA-256.
+    fwi_sha256_t sha;
+    fwi_sha256_init(&sha);
+    const uint32_t hashed = en.sha.empty() ? 0 : en.appLen - 32;
     while (ok && done < en.appLen) {
         size_t want = std::min<size_t>(BUF, en.appLen - done);
         size_t got = fread(buf, 1, want, f);
         if (got != want) { ok = false; setProgress(Progress::Failed, 0, "Reading the card failed part-way. Nothing was started: check the card and try again."); break; }
+        if (done < hashed) fwi_sha256_update(&sha, buf, std::min<size_t>(got, hashed - done));
         err = esp_ota_write(h, buf, got);
         if (err != ESP_OK) { ok = false; break; }
         done += got;
@@ -360,15 +416,32 @@ static bool copyToSlot(const Entry& en, int slot) {
         if (h) esp_ota_abort(h);
         if (progress().phase != Progress::Failed)
             setProgress(Progress::Failed, 0, std::string("Writing to flash failed (") + esp_err_to_name(err) + "). Nothing was started.");
+        ESP_LOGE(TAG, "copy stopped at %u of %u bytes (%s)", (unsigned)done, (unsigned)en.appLen, esp_err_to_name(err));
         return false;
+    }
+    if (hashed) {
+        uint8_t d[32];
+        fwi_sha256_final(&sha, d);
+        std::string got = hex(d, 32);
+        if (got != en.sha) {
+            ESP_LOGE(TAG, "card read: SHA-256 %s, the image says %s", got.c_str(), en.sha.c_str());
+            esp_ota_abort(h);
+            setProgress(Progress::Failed, 0, "The bytes read from the card are not what the file holds (a card read error). "
+                                             "Nothing was started. Try again; if it keeps happening, try another card.");
+            return false;
+        }
+        ESP_LOGI(TAG, "card read: SHA-256 matches the image");
     }
     setProgress(Progress::Checking, 100, "Checking the copy ...");
-    err = esp_ota_end(h);                                  // verifies segments and the SHA-256
+    err = esp_ota_end(h);                                  // verifies segments and the SHA-256 (reasons go to the log)
     if (err != ESP_OK) {
-        setProgress(Progress::Failed, 0, std::string("The copied firmware failed its check (") + esp_err_to_name(err) +
-                                             "). The file on the card may be damaged.");
+        ESP_LOGE(TAG, "the copy in %s failed its check: %s", part->label, esp_err_to_name(err));
+        std::string why = compareWithFlash(en, part);
+        setProgress(Progress::Failed, 0, std::string("The copied firmware failed its check (") + esp_err_to_name(err) + "). " + why +
+                                             " Board log: the web page's \"Download the log\".");
         return false;
     }
+    ESP_LOGI(TAG, "copy checked: %s is ready", part->label);
     return true;
 }
 

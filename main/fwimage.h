@@ -42,6 +42,13 @@ typedef struct {
 
 void fwi_inspect(fwi_read_fn rd, void* ctx, uint32_t file_size, fwi_info_t* out);
 
+// SHA-256 in software (no ESP-IDF needed): the launcher hashes what it reads from the card while copying,
+// to tell a bad card read from a bad flash write.
+typedef struct { uint32_t h[8]; uint64_t len; uint8_t buf[64]; size_t n; } fwi_sha256_t;
+void fwi_sha256_init(fwi_sha256_t* c);
+void fwi_sha256_update(fwi_sha256_t* c, const void* data, size_t len);
+void fwi_sha256_final(fwi_sha256_t* c, uint8_t out[32]);
+
 #ifdef __cplusplus
 }
 #endif

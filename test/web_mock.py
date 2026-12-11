@@ -60,6 +60,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/": return self.send(200, open(os.path.join(ROOT, "main/web/index.html"), "rb").read(), "text/html")
         if p == "/fwcheck.js": return self.send(200, open(os.path.join(ROOT, "main/web/fwcheck.js"), "rb").read(), "text/javascript")
         if p == "/font.ttf": return self.send(200, open(os.path.join(ROOT, "logo/audiowide_call.ttf"), "rb").read(), "font/ttf")
+        if p == "/log.txt": return self.send(200, b"MultiDeck 1.0.0: the last 1 kB of the board's log\n\nI (123) multideck: MultiDeck 1.0.0\n", "text/plain")
         if p == "/api/state": return self.send(200, {"v": state["v"], "progress": progress(), "wifi": wifi()})
         if p == "/api/status":
             st = os.statvfs(DIR)

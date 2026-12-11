@@ -61,6 +61,11 @@ async def main(bins):
         # delete
         await pg.click(".fw:has-text('RigDeck 1.1.38') button[data-a=del]"); await pg.wait_for_timeout(1000)
         check(not os.path.exists(CARD + "/RigDeck.bin"), "deleted")
+        # the log download
+        async with pg.expect_download() as dl:
+            await pg.click("a[href='/log.txt']")
+        d = await dl.value
+        check(d.suggested_filename == "multideck-log.txt", "log downloads as multideck-log.txt")
         # phone width
         await pg.set_viewport_size({"width": 390, "height": 900}); await pg.wait_for_timeout(300)
         await pg.screenshot(path=OUT + "/4_phone.png", full_page=True)

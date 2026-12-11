@@ -87,6 +87,10 @@ a{color:var(--amb)}
     <div class="msg" id="wmsg"></div>
   </div>
 
+  <h2>Board log</h2>
+  <div class="card">The last 128 kB of what MultiDeck has printed since it started: useful when something does not work.
+    <div style="margin-top:10px"><a class="btn alt" href="/log.txt" download="multideck-log.txt">Download the log</a></div></div>
+
   <footer><span id="hint"></span><br>MultiDeck <span id="ver"></span> by AC9HP ·
     <a href="https://wrmichael.github.io/MultiDeck/">flasher page</a> · <a href="https://github.com/wrmichael/MultiDeck">source</a></footer>
 </main>
@@ -198,7 +202,7 @@ function renderProgress(p) {
   const b = $("banner");
   if (p.launching || p.phase === "failed") {
     b.style.display = "block";
-    b.innerHTML = p.phase === "failed" ? '<span class="bad">Could not start: ' + esc(p.message) + "</span>"
+    b.innerHTML = p.phase === "failed" ? '<span class="bad">Could not start: ' + esc(p.message) + '</span> <a href="/log.txt" download="multideck-log.txt">Download the log</a>'
       : "<b>The board is starting a firmware.</b> " + esc(p.message) + (p.phase === "copying" ? " (" + p.percent + " %)" : "") +
         (p.phase === "starting" ? " This page stops answering when it has started." : "");
   } else b.style.display = "none";

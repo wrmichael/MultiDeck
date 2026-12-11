@@ -98,8 +98,15 @@ static void put_part(uint8_t* e, uint8_t type, uint8_t sub, uint32_t off, uint32
 
 static void check_sha(const uint8_t* d, const fwi_info_t* fi, const char* what) {
     if (!fi->ok || !fi->has_sha) return;
-    uint8_t s[32];
+    uint8_t s[32], s2[32];
     sha256(d + fi->app_offset, fi->app_len - 32, s);
+    // fwimage.c's own SHA-256, fed in uneven pieces (as the launcher feeds it 32 kB reads)
+    fwi_sha256_t c;
+    fwi_sha256_init(&c);
+    size_t total = fi->app_len - 32, off = 0, step = 1;
+    while (off < total) { size_t k = total - off < step ? total - off : step; fwi_sha256_update(&c, d + fi->app_offset + off, k); off += k; step = step * 3 + 7; if (step > 40000) step = 13; }
+    fwi_sha256_final(&c, s2);
+    CHECK(memcmp(s, s2, 32) == 0);
     int same = memcmp(s, fi->sha256, 32) == 0;
     printf("  %s: SHA-256 over the app bytes %s the digest in the file\n", what, same ? "matches" : "DOES NOT match");
     CHECK(same);
