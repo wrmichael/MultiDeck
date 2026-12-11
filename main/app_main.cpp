@@ -12,6 +12,11 @@
 
 static const char* TAG = "multideck";
 
+// LVGL's memory functions are MultiDeck's own (lv_mem_psram.c, LVGL in PSRAM). Nothing in main calls
+// them, so without this reference the linker drops that file before LVGL asks for them (as in RigDeck).
+extern "C" void* lv_malloc_core(size_t size);
+void* volatile g_keepLvMem = (void*)&lv_malloc_core;
+
 extern "C" void app_main(void) {
     // The NVS partition is shared with every firmware started from here. MultiDeck never erases it:
     // if it cannot be opened, MultiDeck just does not remember the last firmware.
