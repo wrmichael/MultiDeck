@@ -87,6 +87,15 @@ a{color:var(--amb)}
     <div class="msg" id="wmsg"></div>
   </div>
 
+  <h2>Screen during restarts</h2>
+  <div class="card">While the board restarts, the screen shows a colour of its own (teal on this panel). MultiDeck paints that colour just
+    before it starts a firmware, so the restart does not flash. Match it once: put the board in download mode or watch a restart,
+    then pick the colour here and press <b>Show on the board</b> to compare.
+    <div class="row" style="display:flex;gap:10px;align-items:center;margin-top:12px;flex-wrap:wrap">
+      <input type="color" id="icol" style="width:64px;height:44px;border:1px solid var(--line);border-radius:8px;background:none;padding:0">
+      <button class="btn alt" id="iprev">Show on the board</button> <button class="btn alt" id="isave">Save</button>
+      <span class="msg" id="imsg"></span></div></div>
+
   <h2>Board log</h2>
   <div class="card">The last 128 kB of what MultiDeck has printed since it started: useful when something does not work.
     <div style="margin-top:10px"><a class="btn alt" href="/log.txt" download="multideck-log.txt">Download the log</a></div></div>
@@ -300,6 +309,16 @@ async function send(k, file, el) {
   if (!j.ok) { go.disabled = false; m.insertAdjacentHTML("beforeend", '<a href="/log.txt" download="multideck-log.txt">Download the log</a>'); }
   load();
 }
+// screen colour held through a restart
+fetch("/api/idlecolor").then(r => r.json()).then(j => { $("icol").value = "#" + j.color.toLowerCase(); }).catch(() => {});
+async function idle(what) {
+  const c = $("icol").value.slice(1);
+  const j = await api("/api/idlecolor?c=" + c + "&do=" + what, {method: "POST"});
+  $("imsg").className = "msg " + (j.ok ? "ok" : "bad");
+  $("imsg").textContent = j.ok ? j.message : j.error;
+}
+$("iprev").onclick = () => idle("preview");
+$("isave").onclick = () => idle("save");
 load();
 </script>
 </body>

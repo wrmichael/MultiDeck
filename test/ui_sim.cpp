@@ -39,6 +39,13 @@ NetInfo netInfo() {
     return n;
 }
 static bool extraUpload = false;
+static uint32_t simIdle = 0x2A8C8C;
+static bool simPrev = false;
+static uint32_t simPrevC = 0;
+uint32_t idleColor() { return simIdle; }
+void setIdleColor(uint32_t c) { simIdle = c; }
+void requestColorPreview(uint32_t c) { simPrevC = c; simPrev = true; }
+bool takeColorPreview(uint32_t& c) { if (!simPrev) return false; simPrev = false; c = simPrevC; return true; }
 void scan(Catalog& c, bool) {
     c = Catalog();
     c.dir = "/sdcard/firmware";
@@ -84,7 +91,7 @@ Progress progress() {
 const char* returnHint() {
     return "Back here from any firmware: switch the power off and on, or tap RESET.";
 }
-std::string fwVersion() { return "1.0.2"; }
+std::string fwVersion() { return "1.0.3"; }
 std::string fwBuilt() { return "Dec 10 2026 21:40"; }
 }  // namespace md
 
@@ -154,6 +161,9 @@ int main() {
     tap(1024 / 2 - 400 + 800 - 24 - 90, 300 - 235 + 470 - 24 - 30);   // Start
     run(0.3);
     shot("4_starting_from_slot");
+    run(1.0);                                            // "Starting ..." then the panel's idle colour
+    shot("4b_idle_color_before_restart");
+    { uint16_t c = px(512, 300); CHECK((c >> 11) > 2 && ((c >> 5) & 63) > 20); }
     CHECK(launchAt >= 0 && launched.title == "RigDeck");
 
     // a fresh copy from the card (needs a new screen: the board would restart; here we rebuild)
@@ -189,6 +199,12 @@ int main() {
     failCopy = false;
     launchAt = -1;
 
+    // colour preview from the web page: 6 s, then gone
+    md::requestColorPreview(0xFF0000);
+    run(0.6);
+    CHECK((px(512, 300) >> 11) > 25);
+    run(6.0);
+    CHECK((px(512, 300) >> 11) < 10);
     // Wi-Fi panel (header button), then a change from the web page and a Start from the web page
     tap(1024 - 24 - 150 - 12 - 60, 38);
     run(0.5);

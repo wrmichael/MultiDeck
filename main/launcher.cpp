@@ -52,6 +52,34 @@ void cardBusy(bool b) { s_cardBusy += b ? 1 : -1; }
 bool isCardBusy() { return s_cardBusy.load() > 0; }
 bool launching() { std::lock_guard<std::mutex> l(s_mx); return s_busy; }
 void requestStart(const std::string& f) { std::lock_guard<std::mutex> l(s_mx); s_startReq = f; }
+static const uint32_t IDLE_DEFAULT = 0x2A8C8C;           // a first guess at the panel's teal; tuned on the web page
+static bool s_hasPreview = false;
+static uint32_t s_preview = 0;
+uint32_t idleColor() {
+    nvs_handle_t h;
+    uint32_t v = IDLE_DEFAULT;
+    if (nvs_open("multideck", NVS_READONLY, &h) == ESP_OK) {
+        uint32_t x;
+        if (nvs_get_u32(h, "idlecolor", &x) == ESP_OK) v = x & 0xFFFFFF;
+        nvs_close(h);
+    }
+    return v;
+}
+void setIdleColor(uint32_t rgb) {
+    nvs_handle_t h;
+    if (nvs_open("multideck", NVS_READWRITE, &h) != ESP_OK) return;
+    nvs_set_u32(h, "idlecolor", rgb & 0xFFFFFF);
+    nvs_commit(h);
+    nvs_close(h);
+}
+void requestColorPreview(uint32_t rgb) { std::lock_guard<std::mutex> l(s_mx); s_preview = rgb & 0xFFFFFF; s_hasPreview = true; }
+bool takeColorPreview(uint32_t& rgb) {
+    std::lock_guard<std::mutex> l(s_mx);
+    if (!s_hasPreview) return false;
+    s_hasPreview = false;
+    rgb = s_preview;
+    return true;
+}
 bool takeStartRequest(std::string& f) {
     std::lock_guard<std::mutex> l(s_mx);
     if (s_startReq.empty()) return false;
@@ -382,7 +410,9 @@ static void startSlot(int slot, const std::string& sha, const std::string& title
     nvsSet(sha.c_str(), slot);
     setProgress(Progress::Starting, 100, "Starting " + title + " ...");
     ESP_LOGI(TAG, "starting %s from %s", title.c_str(), p->label);
-    vTaskDelay(pdMS_TO_TICKS(900));
+    // The screen shows "Starting ..." for a moment, then the panel's own idle colour (ui.cpp, progTick),
+    // so the restart itself shows no change.
+    vTaskDelay(pdMS_TO_TICKS(1300));
     esp_restart();
 }
 

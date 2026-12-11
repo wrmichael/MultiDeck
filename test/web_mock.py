@@ -63,6 +63,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/fwcheck.js": return self.send(200, open(os.path.join(ROOT, "main/web/fwcheck.js"), "rb").read(), "text/javascript")
         if p == "/font.ttf": return self.send(200, open(os.path.join(ROOT, "logo/audiowide_call.ttf"), "rb").read(), "font/ttf")
         if p == "/log.txt": return self.send(200, b"MultiDeck 1.0.0: the last 1 kB of the board's log\n\nI (123) multideck: MultiDeck 1.0.0\n", "text/plain")
+        if p == "/api/idlecolor": return self.send(200, {"color": state.get("idle", "2A8C8C")})
         if p == "/api/state": return self.send(200, {"v": state["v"], "progress": progress(), "wifi": wifi()})
         if p == "/api/status":
             st = os.statvfs(DIR)
@@ -101,6 +102,9 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/start":
             state["launch"], state["launchAt"] = n, time.time()
             return self.send(200, {"ok": True, "message": "Starting on the board."})
+        if p == "/api/idlecolor":
+            state["idle"] = self.q().get("c", "2A8C8C").upper()
+            return self.send(200, {"ok": True, "message": "Saved." if self.q().get("do") == "save" else "Shown on the board."})
         if p == "/api/wifi":
             f = {k: v[0] for k, v in urllib.parse.parse_qs(body.decode()).items()}
             state["ssid"] = f.get("ssid", ""); state["source"] = "set on MultiDeck's web page"

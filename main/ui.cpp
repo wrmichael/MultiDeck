@@ -270,6 +270,27 @@ static void closeProgress(lv_event_t*) {
     if (gProg) { lv_obj_delete(gProg); gProg = nullptr; }
     onRescan(nullptr);                                   // a half-written slot no longer holds what the tiles said
 }
+// Full-screen colour on top of everything: the panel's idle colour before a restart, or a preview of it.
+static lv_obj_t* gColor;
+static lv_timer_t* gColorTimer;
+static void hideColor(lv_timer_t* = nullptr) {
+    if (gColorTimer) { lv_timer_delete(gColorTimer); gColorTimer = nullptr; }
+    if (gColor) { lv_obj_delete(gColor); gColor = nullptr; }
+}
+static void showColor(uint32_t rgb, uint32_t ms) {
+    hideColor();
+    gColor = box(lv_layer_top(), 0, 0, W, H, rgb);
+    lv_obj_move_foreground(gColor);
+    if (ms) {
+        lv_obj_add_flag(gColor, LV_OBJ_FLAG_CLICKABLE);         // a preview: tap to end it early
+        lv_obj_add_event_cb(gColor, [](lv_event_t*) { hideColor(); }, LV_EVENT_CLICKED, nullptr);
+        gColorTimer = lv_timer_create([](lv_timer_t*) { hideColor(); }, ms, nullptr);
+        lv_timer_set_repeat_count(gColorTimer, 1);
+        lv_timer_set_auto_delete(gColorTimer, false);
+    }
+}
+static uint32_t gStartingSince = 0;
+
 static void progTick(lv_timer_t*) {
     if (!gProg) return;
     md::Progress p = md::progress();
@@ -278,6 +299,11 @@ static void progTick(lv_timer_t*) {
     snprintf(pc, sizeof pc, "%d %%", p.percent);
     lv_label_set_text(gProgPct, p.phase == md::Progress::Copying ? pc : "");
     if (!p.message.empty()) lv_label_set_text(gProgMsg, p.message.c_str());
+    if (p.phase == md::Progress::Starting) {
+        // after a moment of "Starting ...": the panel's idle colour, held through the restart
+        if (!gStartingSince) gStartingSince = lv_tick_get();
+        else if (!gColor && lv_tick_elaps(gStartingSince) >= 500) showColor(md::idleColor(), 0);
+    } else gStartingSince = 0;
     if (p.phase == md::Progress::Failed) {
         lv_obj_set_style_text_color(gProgMsg, C(RED), 0);
         lv_obj_set_style_bg_color(gProgBar, C(RED), LV_PART_INDICATOR);
@@ -547,6 +573,8 @@ static void openWifi(lv_event_t* = nullptr) {
 // Every 300 ms: requests from the web page, changes it made to the card, the Wi-Fi line.
 static void webTick(lv_timer_t*) {
     static int n = 0;
+    uint32_t rgb;
+    if (md::takeColorPreview(rgb) && !gProg) showColor(rgb, 6000);
     std::string req;
     if (!gProg && md::takeStartRequest(req)) {
         for (const auto& e : gCat.entries) {
@@ -621,7 +649,9 @@ static void showSplash() {
 
 extern "C" void ui_create(void) {
     if (gProgTimer) { lv_timer_delete(gProgTimer); gProgTimer = nullptr; }   // (the PC preview builds it more than once)
-    gProg = gModal = gSplash = gWifi = gWifiUrl = gWifiBody = nullptr;
+    gProg = gModal = gSplash = gWifi = gWifiUrl = gWifiBody = gColor = nullptr;
+    gColorTimer = nullptr;
+    gStartingSince = 0;
     gSplashDone = false;
     gScr = lv_screen_active();
     lv_obj_clean(gScr);

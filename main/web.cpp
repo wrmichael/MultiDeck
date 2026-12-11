@@ -12,6 +12,7 @@
 //   POST /api/start?name=X     starts X on the board (name "slot:0" / "slot:1": firmware only on the board)
 //   POST /api/wifi             form: ssid, pass. MultiDeck's own home-network setting ("" = hotspot only)
 //   GET  /log.txt              the board's log (last 128 kB), to download
+//   GET/POST /api/idlecolor    the screen colour held through a restart (?c=RRGGBB&do=preview|save)
 #include "consolelog.h"
 #include "fwimage.h"
 #include "launcher.h"
@@ -449,6 +450,22 @@ static esp_err_t hStart(httpd_req_t* req) {
     return ok(req, "Starting on the board.");
 }
 
+// GET /api/idlecolor: {"color":"RRGGBB"}.  POST /api/idlecolor?c=RRGGBB&do=preview|save
+static esp_err_t hIdleColor(httpd_req_t* req) {
+    if (req->method == HTTP_GET) {
+        char b[48];
+        snprintf(b, sizeof b, "{\"color\":\"%06X\"}", (unsigned)md::idleColor());
+        return sendJson(req, b);
+    }
+    std::string c = param(req, "c"), what = param(req, "do");
+    if (c.size() != 6 || c.find_first_not_of("0123456789abcdefABCDEF") != std::string::npos)
+        return fail(req, "400 Bad Request", "Colour as RRGGBB.");
+    uint32_t rgb = (uint32_t)strtoul(c.c_str(), nullptr, 16);
+    if (what == "save") { md::setIdleColor(rgb); return ok(req, "Saved: used when MultiDeck starts a firmware."); }
+    md::requestColorPreview(rgb);
+    return ok(req, "Shown on the board for 6 seconds (tap the screen to end it).");
+}
+
 static esp_err_t hWifi(httpd_req_t* req) {
     std::string body;
     if (!readBody(req, body, 512)) return fail(req, "400 Bad Request", "Too long.");
@@ -482,6 +499,8 @@ void web_start() {
         {"/api/delete", HTTP_POST, hDelete, nullptr},
         {"/api/start", HTTP_POST, hStart, nullptr},
         {"/api/wifi", HTTP_POST, hWifi, nullptr},
+        {"/api/idlecolor", HTTP_GET, hIdleColor, nullptr},
+        {"/api/idlecolor", HTTP_POST, hIdleColor, nullptr},
     };
     for (auto& u : uris) httpd_register_uri_handler(srv, &u);
     ESP_LOGI(TAG, "web page started");

@@ -48,6 +48,15 @@ bool launching();
 void requestStart(const std::string& file);
 bool takeStartRequest(std::string& file);
 
+// The colour the panel shows by itself while the chip restarts (no picture, backlight on). Painted over the
+// whole screen just before MultiDeck restarts into a firmware, so the restart does not flash. Tuned on the
+// web page (a preview paints it on the board), kept in NVS ("multideck" / "idlecolor"), shared with any
+// firmware on the board that wants to do the same.
+uint32_t idleColor();
+void setIdleColor(uint32_t rgb);
+void requestColorPreview(uint32_t rgb);
+bool takeColorPreview(uint32_t& rgb);
+
 // Wi-Fi, for the screen (net.cpp on the board)
 struct NetInfo {
     bool up = false;                      // the Wi-Fi chip answered
