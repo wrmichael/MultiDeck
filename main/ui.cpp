@@ -614,7 +614,7 @@ static void showSplash() {
     lv_obj_t* v = lv_label_create(gSplash);
     lv_obj_set_style_text_font(v, f16, 0);
     lv_obj_set_style_text_color(v, C(GOLD_DIM), 0);
-    lv_label_set_text(v, md::fwVersion().c_str());
+    lv_label_set_text(v, ("version " + md::fwVersion() + ", built " + md::fwBuilt()).c_str());
     lv_obj_align(v, LV_ALIGN_CENTER, 0, 125);
     lv_timer_create([](lv_timer_t* tt) { splashFade(gSplash); lv_timer_delete(tt); }, CONFIG_MULTIDECK_SPLASH_MS, nullptr);
 }
@@ -686,10 +686,15 @@ extern "C" void ui_create(void) {
     // how to come back
     lv_obj_t* foot = box(gScr, 0, H - FOOT_H, W, FOOT_H, PAN);
     lv_obj_t* fh = label(foot, 0, 0, f16, GOLD_DIM, md::returnHint());
-    lv_obj_set_width(fh, W - 40);
-    lv_obj_set_style_text_align(fh, LV_TEXT_ALIGN_CENTER, 0);
+    lv_obj_set_width(fh, W - 40 - 270);
     lv_label_set_long_mode(fh, LV_LABEL_LONG_MODE_DOTS);
-    lv_obj_center(fh);
+    lv_obj_align(fh, LV_ALIGN_LEFT_MID, 20, 0);
+    // which MultiDeck this is (the build time tells builds apart when the number stays the same)
+    lv_obj_t* fv = label(foot, 0, 0, f16, DIM, ("MultiDeck " + md::fwVersion() + ", " + md::fwBuilt()).c_str());
+    lv_obj_set_width(fv, 270);
+    lv_obj_set_style_text_align(fv, LV_TEXT_ALIGN_RIGHT, 0);
+    lv_label_set_long_mode(fv, LV_LABEL_LONG_MODE_DOTS);
+    lv_obj_align(fv, LV_ALIGN_RIGHT_MID, -20, 0);
 
     lv_label_set_text(gCardInfo, "Looking at the card ...");
     lv_obj_add_state(gRescanBtn, LV_STATE_DISABLED);

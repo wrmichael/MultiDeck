@@ -15,6 +15,8 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <fcntl.h>
+#include <unistd.h>
 #include <mutex>
 #include <sys/stat.h>
 #include "esp_app_desc.h"
@@ -70,9 +72,14 @@ Progress progress() {
 }
 
 const char* returnHint() {
-    return "To come back here from any firmware: tap RESET, then straight away press and hold BOOT until MultiDeck appears.";
+    return "Back here from any firmware: tap RESET, then at once hold BOOT until MultiDeck appears.";
 }
 std::string fwVersion() { return esp_app_get_description()->version; }
+std::string fwBuilt() {
+    const esp_app_desc_t* d = esp_app_get_description();
+    std::string t = d->time;                              // "21:40:12" -> "21:40"
+    return std::string(d->date) + " " + t.substr(0, 5);
+}
 
 // ---- helpers --------------------------------------------------------------------------------------
 static std::string hex(const uint8_t* d, size_t n) {
@@ -101,10 +108,37 @@ static bool endsWithBin(const char* n) {
     return l > 4 && n[l - 4] == '.' && tolower((unsigned char)n[l - 3]) == 'b' && tolower((unsigned char)n[l - 2]) == 'i' &&
            tolower((unsigned char)n[l - 1]) == 'n';
 }
-static size_t fileRead(void* ctx, uint32_t off, void* buf, size_t n) {
-    FILE* f = (FILE*)ctx;
-    if (fseek(f, (long)off, SEEK_SET) != 0) return 0;
-    return fread(buf, 1, n, f);
+// Reads for the image check: plain lseek + read on a file descriptor, no C-library buffering (seen on hardware:
+// a good file read through a small stdio buffer with many seeks came out wrong every time; the FAT driver keeps
+// its own sector cache, so small reads stay cheap).
+static size_t fdRead(void* ctx, uint32_t off, void* buf, size_t n) {
+    int fd = *(int*)ctx;
+    if (lseek(fd, (off_t)off, SEEK_SET) != (off_t)off) return 0;
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, (uint8_t*)buf + got, n - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    return got;
+}
+// For the log, when a file looks unreadable: its size and the SHA-256 of all of it, read in large pieces
+// (the way the copy reads), to compare with a PC's hash of the same file.
+static void logWholeFile(const std::string& path) {
+    int fd = open(path.c_str(), O_RDONLY);
+    uint8_t* b = (uint8_t*)malloc(32 * 1024);
+    if (fd >= 0 && b) {
+        fwi_sha256_t c;
+        fwi_sha256_init(&c);
+        uint64_t total = 0;
+        ssize_t r;
+        while ((r = read(fd, b, 32 * 1024)) > 0) { fwi_sha256_update(&c, b, (size_t)r); total += (uint64_t)r; }
+        uint8_t d[32];
+        fwi_sha256_final(&c, d);
+        ESP_LOGW(TAG, "  whole file read in 32 kB pieces: %llu bytes, SHA-256 %s", (unsigned long long)total, hex(d, 32).c_str());
+    }
+    if (fd >= 0) close(fd);
+    free(b);
 }
 static std::string trim(std::string s) {
     while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
@@ -113,20 +147,28 @@ static std::string trim(std::string s) {
     return s.substr(i);
 }
 // <name>.txt next to <name>.bin: first line = title, the rest = description (a few lines).
+static size_t fdRead(void* ctx, uint32_t off, void* buf, size_t n);
 static void readSidecar(const std::string& binPath, Entry& e) {
     std::string p = binPath.substr(0, binPath.size() - 4) + ".txt";
-    FILE* f = fopen(p.c_str(), "r");
-    if (!f) { p = binPath.substr(0, binPath.size() - 4) + ".TXT"; f = fopen(p.c_str(), "r"); }
-    if (!f) return;
-    char line[160];
+    int fd = open(p.c_str(), O_RDONLY);
+    if (fd < 0) { p = binPath.substr(0, binPath.size() - 4) + ".TXT"; fd = open(p.c_str(), O_RDONLY); }
+    if (fd < 0) return;
+    char buf[1024];
+    size_t got = fdRead(&fd, 0, buf, sizeof buf - 1);
+    close(fd);
+    buf[got] = 0;
+    std::string all(buf), line;
     int n = 0;
-    while (fgets(line, sizeof line, f) && n < 8) {
-        std::string s = trim(line);
-        if (n == 0) { if (!s.empty()) e.title = s.substr(0, 40); }
-        else { if (!e.desc.empty()) e.desc += "\n"; e.desc += s; }
+    size_t pos = 0;
+    while (pos <= all.size() && n < 8) {
+        size_t nl = all.find('\n', pos);
+        std::string l = trim(all.substr(pos, nl == std::string::npos ? std::string::npos : nl - pos));
+        if (n == 0) { if (!l.empty()) e.title = l.substr(0, 40); }
+        else { if (!e.desc.empty()) e.desc += "\n"; e.desc += l; }
         n++;
+        if (nl == std::string::npos) break;
+        pos = nl + 1;
     }
-    fclose(f);
     e.desc = trim(e.desc);
 }
 
@@ -257,17 +299,24 @@ void scan(Catalog& outParam, bool remount) {
                 // read can come back wrong while Wi-Fi is busy (seen on hardware: a good file shown as unreadable).
                 bool opened = false;
                 for (int attempt = 1; attempt <= 3; attempt++) {
-                    FILE* f = fopen(e.path.c_str(), "rb");
-                    if (!f) break;
+                    int fd = open(e.path.c_str(), O_RDONLY);
+                    if (fd < 0) break;
                     opened = true;
-                    setvbuf(f, nullptr, _IOFBF, 1024);
-                    fwi_inspect(fileRead, f, e.fileSize, fi);
-                    fclose(f);
+                    fwi_inspect(fdRead, &fd, e.fileSize, fi);
+                    close(fd);
                     if (fi->ok) {
                         if (attempt > 1) ESP_LOGW(TAG, "%s: read correctly on try %d", n, attempt);
                         break;
                     }
                     ESP_LOGW(TAG, "%s: %s (try %d of 3)", n, fi->error, attempt);
+                    if (attempt == 3) {
+                        ESP_LOGW(TAG, "  size %u; %s at 0x%x", (unsigned)e.fileSize, fi->merged ? "full-flash image, app" : "app image",
+                                 (unsigned)fi->app_offset);
+                        if (fi->fail_pos)
+                            ESP_LOGW(TAG, "  segment %d: header at 0x%x says %u bytes (ends at 0x%x)", fi->fail_seg, (unsigned)fi->fail_pos,
+                                     (unsigned)fi->fail_len, (unsigned)(fi->fail_pos + 8 + fi->fail_len));
+                        logWholeFile(e.path);
+                    }
                     vTaskDelay(pdMS_TO_TICKS(50));
                 }
                 if (!opened) { free(fi); continue; }
@@ -340,18 +389,18 @@ static void startSlot(int slot, const std::string& sha, const std::string& title
 // After a copy that failed its check: is what is in flash the same as the file? Logs where they differ
 // (for the web page's log), and returns a sentence for the screen.
 static std::string compareWithFlash(const Entry& en, const esp_partition_t* part) {
-    FILE* f = fopen(en.path.c_str(), "rb");
+    int fd = open(en.path.c_str(), O_RDONLY);
     uint8_t* a = (uint8_t*)malloc(4096);
     uint8_t* b = (uint8_t*)malloc(4096);
     std::string out = "The flash could not be compared with the file.";
-    if (f && a && b && fseek(f, (long)en.appOffset, SEEK_SET) == 0) {
+    if (fd >= 0 && a && b) {
         uint32_t badBlocks = 0, first = UINT32_MAX;
         fwi_sha256_t flashSha;
         fwi_sha256_init(&flashSha);
         bool readOk = true;
         for (uint32_t off = 0; off < en.appLen; off += 4096) {
             size_t n = std::min<uint32_t>(4096, en.appLen - off);
-            if (fread(a, 1, n, f) != n) { readOk = false; break; }
+            if (fdRead(&fd, en.appOffset + off, a, n) != n) { readOk = false; break; }
             if (esp_partition_read(part, off, b, n) != ESP_OK) { readOk = false; break; }
             size_t hashN = off + n > en.appLen - 32 ? (en.appLen - 32 > off ? en.appLen - 32 - off : 0) : n;
             fwi_sha256_update(&flashSha, b, hashN);
@@ -378,7 +427,7 @@ static std::string compareWithFlash(const Entry& en, const esp_partition_t* part
             out = m;
         } else out = "The copy in flash is the same as the file, so the file itself was refused. The board's log says why.";
     }
-    if (f) fclose(f);
+    if (fd >= 0) close(fd);
     free(a);
     free(b);
     return out;
@@ -395,18 +444,17 @@ static CopyResult copyToSlot(const Entry& en, int slot, int attempt) {
     uint32_t rev = efuse_hal_chip_revision();
     ESP_LOGI(TAG, "copy %s: %u bytes from 0x%x in the file to %s (0x%x); %s image; chip v%u.%u", en.file.c_str(), (unsigned)en.appLen,
              (unsigned)en.appOffset, part->label, (unsigned)part->address, en.merged ? "full-flash" : "app", (unsigned)(rev / 100), (unsigned)(rev % 100));
-    FILE* f = fopen(en.path.c_str(), "rb");
-    if (!f) { setProgress(Progress::Failed, 0, "Could not open " + en.file + " on the card."); return CopyFailed; }
+    int fd = open(en.path.c_str(), O_RDONLY);
+    if (fd < 0) { setProgress(Progress::Failed, 0, "Could not open " + en.file + " on the card."); return CopyFailed; }
     const size_t BUF = 32 * 1024;
     uint8_t* buf = (uint8_t*)heap_caps_malloc(BUF, MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA);
     if (!buf) buf = (uint8_t*)malloc(BUF);
-    if (!buf) { fclose(f); setProgress(Progress::Failed, 0, "Out of memory."); return CopyFailed; }
-    setvbuf(f, nullptr, _IONBF, 0);                        // straight into the DMA buffer
+    if (!buf) { close(fd); setProgress(Progress::Failed, 0, "Out of memory."); return CopyFailed; }
     esp_ota_handle_t h = 0;
     setProgress(Progress::Erasing, 0, "Preparing slot " + std::string(part->label) + " ...");
     // Sequential writes: each flash sector is erased just before it is written, so the bar moves smoothly.
     esp_err_t err = esp_ota_begin(part, OTA_WITH_SEQUENTIAL_WRITES, &h);
-    bool ok = err == ESP_OK && fseek(f, (long)en.appOffset, SEEK_SET) == 0;
+    bool ok = err == ESP_OK;
     uint32_t done = 0;
     // The bytes read from the card are hashed on the way: they must give the image's own SHA-256.
     fwi_sha256_t sha;
@@ -414,7 +462,7 @@ static CopyResult copyToSlot(const Entry& en, int slot, int attempt) {
     const uint32_t hashed = en.sha.empty() ? 0 : en.appLen - 32;
     while (ok && done < en.appLen) {
         size_t want = std::min<size_t>(BUF, en.appLen - done);
-        size_t got = fread(buf, 1, want, f);
+        size_t got = fdRead(&fd, en.appOffset + done, buf, want);
         if (got != want) { ok = false; setProgress(Progress::Failed, 0, "Reading the card failed part-way. Nothing was started: check the card and try again."); break; }
         if (done < hashed) fwi_sha256_update(&sha, buf, std::min<size_t>(got, hashed - done));
         err = esp_ota_write(h, buf, got);
@@ -424,7 +472,7 @@ static CopyResult copyToSlot(const Entry& en, int slot, int attempt) {
         snprintf(m, sizeof m, "Copying %s: %.1f of %.1f MB", en.title.c_str(), done / 1048576.0, en.appLen / 1048576.0);
         setProgress(Progress::Copying, (int)((uint64_t)done * 100 / en.appLen), m);
     }
-    fclose(f);
+    close(fd);
     free(buf);
     if (!ok) {
         if (h) esp_ota_abort(h);

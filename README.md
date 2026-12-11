@@ -85,6 +85,11 @@ block once, so daily reflashing would take centuries to wear it out. MultiDeck a
 already on the board rewrites one 4 kB sector of otadata (two sectors, used in turn), and copying a new firmware
 rewrites its 4 MB slot once. Reading the microSD card does not wear it.
 
+**Card access uses plain file calls (open / lseek / read / write), never stdio `FILE`.** Found on hardware with
+ESP-IDF 6.1 (picolibc): through buffered `FILE` streams, data written to and read from the card went wrong at
+fixed places (from +0x600 within 16 kB) while the same bytes through unbuffered reads were right. Wi-Fi
+was not the cause: every upload piece arrived with its CRC-32 intact.
+
 ## Flash layout
 
 The same as RigDeck's (`partitions.csv`), so RigDeck runs from MultiDeck unchanged and keeps its settings,

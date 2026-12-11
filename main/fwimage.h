@@ -36,6 +36,8 @@ typedef struct {
     bool has_sha;
     uint8_t sha256[32];       // the image's own digest (what esp_partition_get_sha256 reports once flashed)
     char project[33], version[33], date[17], time[17], idf[33];
+    int fail_seg;             // when a segment check failed: which one, where its header was, the length read (for the log)
+    uint32_t fail_pos, fail_len;
     int nparts;               // merged images: the partition table inside
     fwi_part_t parts[FWI_MAX_PARTS];
 } fwi_info_t;

@@ -66,7 +66,7 @@ class H(BaseHTTPRequestHandler):
         if p == "/api/state": return self.send(200, {"v": state["v"], "progress": progress(), "wifi": wifi()})
         if p == "/api/status":
             st = os.statvfs(DIR)
-            return self.send(200, {"version": "1.0.0", "v": state["v"], "sd": {"ok": True, "info": "SD32G, 31.9 GB", "total": 31.9e9,
+            return self.send(200, {"version": "1.0.1", "built": "Dec 10 2026 21:40", "v": state["v"], "sd": {"ok": True, "info": "SD32G, 31.9 GB", "total": 31.9e9,
                     "free": st.f_bavail * st.f_frsize}, "dir": "/firmware", "progress": progress(), "wifi": wifi(),
                     "hint": "To come back here from any firmware: tap RESET, then straight away press and hold BOOT until MultiDeck appears.",
                     "files": files()})

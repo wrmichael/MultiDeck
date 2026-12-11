@@ -61,7 +61,7 @@ a{color:var(--amb)}
 <body>
 <main>
   <div class="banner" id="banner"></div>
-  <header><h1>MultiDeck</h1><span class="sub" id="sub">…</span></header>
+  <header><h1>MultiDeck</h1><span class="sub"><span id="vtop">…</span><br><span id="sub"></span></span></header>
 
   <div id="nocard" class="card" style="display:none;border-color:#5b2a2e"><b class="bad">No microSD card in the board.</b>
     Switch the board off, put in a FAT32 card, and switch it on again: the card slot has no detect switch.</div>
@@ -121,7 +121,8 @@ async function api(path, opts) {
 async function load() {
   try { S = await (await fetch("/api/status", {cache: "no-store"})).json(); } catch (e) { $("sub").textContent = "the board does not answer"; return; }
   seenV = S.v;
-  $("ver").textContent = S.version;
+  $("ver").textContent = S.version + " (built " + S.built + ")";
+  $("vtop").textContent = "version " + S.version + " · built " + S.built;
   $("hint").textContent = S.hint;
   $("sub").textContent = S.sd.ok ? S.sd.info : "no card";
   $("nocard").style.display = S.sd.ok ? "none" : "block";

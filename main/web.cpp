@@ -30,6 +30,7 @@
 #include "esp_log.h"
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
+#include <fcntl.h>
 #include <unistd.h>
 #include "sdkconfig.h"
 
@@ -131,10 +132,26 @@ static bool haveCard() {
     char info[64];
     return sdcard_mounted(info, sizeof info);
 }
-static size_t fileRead(void* ctx, uint32_t off, void* buf, size_t n) {
-    FILE* f = (FILE*)ctx;
-    if (fseek(f, (long)off, SEEK_SET) != 0) return 0;
-    return fread(buf, 1, n, f);
+// Plain lseek + read / write on file descriptors, no C-library buffering (see launcher.cpp, fdRead).
+static size_t fdRead(void* ctx, uint32_t off, void* buf, size_t n) {
+    int fd = *(int*)ctx;
+    if (lseek(fd, (off_t)off, SEEK_SET) != (off_t)off) return 0;
+    size_t got = 0;
+    while (got < n) {
+        ssize_t r = read(fd, (uint8_t*)buf + got, n - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+    }
+    return got;
+}
+static bool fdWriteAll(int fd, const uint8_t* p, size_t n) {
+    while (n) {
+        ssize_t w = write(fd, p, n);
+        if (w <= 0) return false;
+        p += w;
+        n -= (size_t)w;
+    }
+    return true;
 }
 
 // ---- pages ----------------------------------------------------------------------------------------
@@ -162,7 +179,7 @@ static esp_err_t hLog(httpd_req_t* req) {
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"multideck-log.txt\"");
-    std::string head = "MultiDeck " + md::fwVersion() + ": the last " + std::to_string(n / 1024) + " kB of the board's log\n\n";
+    std::string head = "MultiDeck " + md::fwVersion() + " (built " + md::fwBuilt() + "): the last " + std::to_string(n / 1024) + " kB of the board's log\n\n";
     esp_err_t r = httpd_resp_send_chunk(req, head.data(), head.size());
     for (size_t off = 0; r == ESP_OK && off < n; off += 4096)
         r = httpd_resp_send_chunk(req, buf + off, std::min<size_t>(4096, n - off));
@@ -191,7 +208,7 @@ static esp_err_t hState(httpd_req_t* req) {
 static esp_err_t hStatus(httpd_req_t* req) {
     md::Catalog c;
     md::scan(c, false);
-    std::string o = "{\"version\":" + js(md::fwVersion()) + ",\"v\":" + std::to_string(md::catalogVersion()) + ",\"sd\":{\"ok\":" +
+    std::string o = "{\"version\":" + js(md::fwVersion()) + ",\"built\":" + js(md::fwBuilt()) + ",\"v\":" + std::to_string(md::catalogVersion()) + ",\"sd\":{\"ok\":" +
                     (c.sdOk ? "true" : "false") + ",\"info\":" + js(c.sdInfo) + ",\"total\":" + std::to_string(c.sdTotal) +
                     ",\"free\":" + std::to_string(c.sdFree) + "},\"dir\":" + js(c.dir.size() > 7 ? c.dir.substr(7) : c.dir) +
                     ",\"progress\":" + progressJson() + ",\"wifi\":" + wifiJson() + ",\"hint\":" + js(md::returnHint()) + ",\"files\":[";
@@ -222,7 +239,7 @@ static const size_t PIECE = 32 * 1024;
 struct UpSession {
     bool active = false;
     std::string name, tmp;
-    FILE* f = nullptr;
+    int fd = -1;
     uint32_t total = 0, written = 0;
     int64_t lastUs = 0;
     int badRx = 0, badCard = 0;
@@ -231,7 +248,7 @@ static UpSession s_up;
 
 static void upAbort(const char* why) {
     if (!s_up.active) return;
-    if (s_up.f) fclose(s_up.f);
+    if (s_up.fd >= 0) close(s_up.fd);
     remove(s_up.tmp.c_str());
     ESP_LOGW(TAG, "upload of %s stopped at %u of %u bytes: %s", s_up.name.c_str(), (unsigned)s_up.written, (unsigned)s_up.total, why);
     s_up = UpSession();
@@ -255,17 +272,16 @@ static esp_err_t upFinish(httpd_req_t* req) {
     std::string name = s_up.name, tmp = s_up.tmp, fin = fwPath(name);
     uint32_t len = s_up.total;
     int badRx = s_up.badRx, badCard = s_up.badCard;
-    bool closed = fclose(s_up.f) == 0;
-    s_up.f = nullptr;
+    bool closed = close(s_up.fd) == 0;
     s_up = UpSession();
     md::cardBusy(false);
     if (!closed) { remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Writing to the card failed."); }
     fwi_info_t* fi = (fwi_info_t*)malloc(sizeof(fwi_info_t));
-    FILE* f = fi ? fopen(tmp.c_str(), "rb") : nullptr;
-    if (!f) { free(fi); remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Could not read the upload back."); }
-    fwi_inspect(fileRead, f, len, fi);
+    int fd = fi ? open(tmp.c_str(), O_RDONLY) : -1;
+    if (fd < 0) { free(fi); remove(tmp.c_str()); return fail(req, "500 Internal Server Error", "Could not read the upload back."); }
+    fwi_inspect(fdRead, &fd, len, fi);
     if (!fi->ok) {
-        fclose(f);
+        close(fd);
         std::string e = fi->error;
         free(fi);
         remove(tmp.c_str());
@@ -275,16 +291,17 @@ static esp_err_t upFinish(httpd_req_t* req) {
     if (fi->has_sha) {
         uint8_t* rb = (uint8_t*)malloc(16 * 1024);
         same = false;
-        if (rb && fseek(f, (long)fi->app_offset, SEEK_SET) == 0) {
+        if (rb) {
             fwi_sha256_t c;
             fwi_sha256_init(&c);
-            uint32_t left = fi->app_len - 32;
+            uint32_t left = fi->app_len - 32, at = fi->app_offset;
             bool rdok = true;
             while (left) {
                 size_t k = std::min<uint32_t>(16 * 1024, left);
-                if (fread(rb, 1, k, f) != k) { rdok = false; break; }
+                if (fdRead(&fd, at, rb, k) != k) { rdok = false; break; }
                 fwi_sha256_update(&c, rb, k);
                 left -= k;
+                at += k;
             }
             uint8_t d[32];
             fwi_sha256_final(&c, d);
@@ -292,7 +309,7 @@ static esp_err_t upFinish(httpd_req_t* req) {
         }
         free(rb);
     }
-    fclose(f);
+    close(fd);
     std::string project = fi->project, version = fi->version;
     free(fi);
     if (!same) {
@@ -356,8 +373,8 @@ static esp_err_t hPiece(httpd_req_t* req) {
         if (freeb + old < (uint64_t)total + 256 * 1024) return fail(req, "507 Insufficient Storage", "Not enough room on the card.");
         mkdir(CONFIG_MULTIDECK_FW_DIR, 0777);
         s_up.tmp = fwPath(".up-" + name);
-        s_up.f = fopen(s_up.tmp.c_str(), "wb+");
-        if (!s_up.f) { s_up = UpSession(); return fail(req, "500 Internal Server Error", "Could not write to the card."); }
+        s_up.fd = open(s_up.tmp.c_str(), O_RDWR | O_CREAT | O_TRUNC, 0666);
+        if (s_up.fd < 0) { s_up = UpSession(); return fail(req, "500 Internal Server Error", "Could not write to the card."); }
         s_up.active = true;
         s_up.name = name;
         s_up.total = total;
@@ -371,9 +388,8 @@ static esp_err_t hPiece(httpd_req_t* req) {
 
     bool stored = false;
     for (int attempt = 1; attempt <= 3 && !stored; attempt++) {
-        bool w = fseek(s_up.f, (long)off, SEEK_SET) == 0 && fwrite(piece, 1, n, s_up.f) == n && fflush(s_up.f) == 0 &&
-                 fsync(fileno(s_up.f)) == 0;
-        bool r = w && fseek(s_up.f, (long)off, SEEK_SET) == 0 && fread(back, 1, n, s_up.f) == n;
+        bool w = lseek(s_up.fd, (off_t)off, SEEK_SET) == (off_t)off && fdWriteAll(s_up.fd, piece, n) && fsync(s_up.fd) == 0;
+        bool r = w && fdRead(&s_up.fd, off, back, n) == n;
         stored = r && memcmp(piece, back, n) == 0;
         if (!stored) {
             s_up.badCard++;
@@ -401,10 +417,11 @@ static esp_err_t hName(httpd_req_t* req) {
     if (body.empty()) {
         remove(p.c_str());
     } else {
-        FILE* f = fopen(p.c_str(), "w");
-        if (!f) return fail(req, "500 Internal Server Error", "Could not write the name file.");
-        bool w = fwrite(body.data(), 1, body.size(), f) == body.size() && fputc('\n', f) != EOF;
-        if (fclose(f) != 0 || !w) return fail(req, "500 Internal Server Error", "Could not write the name file.");
+        body += '\n';
+        int fd = open(p.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0666);
+        if (fd < 0) return fail(req, "500 Internal Server Error", "Could not write the name file.");
+        bool w = fdWriteAll(fd, (const uint8_t*)body.data(), body.size()) && fsync(fd) == 0;
+        if (close(fd) != 0 || !w) return fail(req, "500 Internal Server Error", "Could not write the name file.");
     }
     md::catalogChanged();
     return ok(req, "Saved.");

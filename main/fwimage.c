@@ -95,7 +95,12 @@ void fwi_inspect(fwi_read_fn rd, void* ctx, uint32_t size, fwi_info_t* o) {
         uint8_t s[8];
         if (rd(ctx, pos, s, 8) != 8) return fail(o, "The file is cut short (a segment header is missing).");
         uint32_t len = u32(s + 4);
-        if (len > 16u * 1024 * 1024 || pos + 8 + len > size) return fail(o, "The file is cut short (a segment is incomplete).");
+        if (len > 16u * 1024 * 1024 || pos + 8 + len > size) {
+            o->fail_seg = i;
+            o->fail_pos = pos;
+            o->fail_len = len;
+            return fail(o, "The file is cut short (a segment is incomplete).");
+        }
         pos += 8 + len;
     }
     uint32_t rel = pos - base;

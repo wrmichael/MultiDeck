@@ -71,5 +71,6 @@ Progress progress();
 // The words on the screen for "how to get back here".
 const char* returnHint();
 std::string fwVersion();
+std::string fwBuilt();       // "Dec 10 2026 21:40": tells builds apart when the version number stays the same
 
 }  // namespace md
