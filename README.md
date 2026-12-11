@@ -60,6 +60,22 @@ on the hotspot or the home network can add or delete files on the card (not flas
 API (main/web.cpp): `GET /api/status`, `GET /api/state`, `POST /api/upload?name=` (body: the file),
 `/api/name?name=` (body: title line + description), `/api/delete?name=`, `/api/start?name=`, `/api/wifi` (form).
 
+## Notes
+
+**The screen flickers while the board is being flashed.** That is the board, not MultiDeck (RigDeck's flasher does
+the same). The backlight is driven by GPIO 32 and is active-low (Waveshare's board support inverts the dimming
+signal), so while the chip sits in USB download mode with no firmware running, nothing holds that pin and the
+backlight comes on with no picture going to the panel; the flasher also resets the board a few times. It is
+harmless and stops when the new firmware starts. Software cannot change it; only a hardware change (something
+that keeps the backlight off while the chip is not driving the pin) would.
+
+**How often can the board be flashed?** The firmware is kept in a 32 MB serial NOR flash chip. Chips of this kind
+are rated for at least 100,000 erase cycles per sector, with 20 years of data retention (Winbond W25Q / Micron
+MT25Q / Infineon S25FL data sheets; the exact chip on the board was not checked). One full flash erases each
+block once, so daily reflashing would take centuries to wear it out. MultiDeck adds little: starting a firmware
+already on the board rewrites one 4 kB sector of otadata (two sectors, used in turn), and copying a new firmware
+rewrites its 4 MB slot once. Reading the microSD card does not wear it.
+
 ## Flash layout
 
 The same as RigDeck's (`partitions.csv`), so RigDeck runs from MultiDeck unchanged and keeps its settings,
